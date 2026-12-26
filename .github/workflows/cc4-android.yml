@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   debug:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,8 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK Platform 35
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify installed Android SDK Platform 35
+        run: test -f "${ANDROID_SDK_ROOT}/platforms/android-35/android.jar"
       - name: Test and build debug APK
         working-directory: android-cc4
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
