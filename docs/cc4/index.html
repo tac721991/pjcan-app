@@ -2,9 +2,9 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Диагностика BLE PJCAN 4.2 для TEYES CC4"><title>PJCAN BLE Diagnostics</title>
 <style>
 :root{color-scheme:dark;--bg:#10151c;--panel:#19212b;--line:#344354;--muted:#a5b7c7;--accent:#62d7ee;--ok:#79e5ae;--bad:#ff9a93;--warn:#ffd18a}*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:#edf5fc}main{max-width:1150px;margin:auto;padding:18px}header{display:flex;justify-content:space-between;align-items:start;gap:16px;margin:8px 0 18px}h1{font-size:clamp(23px,3vw,34px);margin:0;font-weight:730}h2{font-size:18px;margin:0 0 10px}p{margin:6px 0;color:var(--muted)}.tag{border:1px solid #39664f;border-radius:6px;padding:8px;color:var(--ok);white-space:nowrap;font-weight:650}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}label{display:block;color:var(--muted);font-size:14px;margin-bottom:5px}select,button{font:inherit;border:1px solid #526378;background:#242f3c;color:#fff;border-radius:8px;padding:12px 15px;min-height:48px}select{max-width:100%;width:100%}button{cursor:pointer;font-weight:650}button:disabled{opacity:.4;cursor:default}button.primary{background:var(--accent);color:#10222c;border-color:var(--accent)}button.stop{border-color:#956461;color:#ffb5b1}.settings{flex:1;min-width:245px}.layout{display:grid;grid-template-columns: minmax(230px,1fr) minmax(0,2.3fr);gap:14px}.steps{display:grid;gap:7px}.step{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #2e3b48;font-size:14px}.step span:last-child{color:var(--muted);text-align:right}.step[data-state=ok] span:last-child{color:var(--ok)}.step[data-state=error] span:last-child{color:var(--bad)}.step[data-state=active] span:last-child{color:var(--accent)}.journal{background:#0b1017;border:1px solid #32404e;border-radius:8px;padding:12px;height:340px;overflow:auto;font:13px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.line{margin-bottom:4px}.line.ok{color:var(--ok)}.line.error{color:var(--bad)}.line.warn{color:var(--warn)}.line.rx{color:var(--accent)}.toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.metrics{display:flex;gap:14px;color:var(--muted);margin-bottom:8px;font-size:14px}.metrics strong{color:white}.hint{font-size:14px}.mono{font:13px ui-monospace,monospace;overflow-wrap:anywhere;color:var(--accent)}details{margin-top:10px}summary{cursor:pointer;font-weight:650}a{color:var(--accent)}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}.tag{font-size:12px}header{align-items:center}.controls button{flex:1}.journal{height:300px}}
-.metrics{flex-wrap:wrap}#version{color:var(--ok)}#ask:enabled{border-color:var(--accent)}.line.tx{color:var(--warn)}.settings{min-width:155px}@media(max-height:650px){main{padding:8px}header,.panel{margin:0 0 7px}.panel{padding:9px}h1{font-size:22px}.journal{height:210px}}</style></head><body><main>
+.metrics{flex-wrap:wrap}#version{color:var(--ok)}#ask:enabled{border-color:var(--accent)}.line.tx{color:var(--warn)}.settings{min-width:155px}@media(max-height:650px){main{padding:8px}header,.panel{margin:0 0 7px}.panel{padding:9px}h1{font-size:22px}.journal{height:210px}}.config{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:8px}.config label{min-width:0}.config select{display:block;margin-top:4px;font-size:16px}.hint{font-size:13px}#state{color:var(--accent)}@media(max-width:700px){.config{grid-template-columns:1fr}header{flex-wrap:wrap}}@media(max-height:680px){.hint{display:none}.journal{height:165px}.step{padding:4px 0}}</style></head><body><main>
 <header><div><h1>PJCAN · Bluetooth</h1><p>TEYES CC4 · PJCAN 4.2 · Mazda 3 BK</p></div><div class="tag">Только запрос версии</div></header>
-<section class="panel"><div class="controls"><strong class="settings">CC4 · Диагностика 1.2</strong><button class="primary" id="start">Подключиться</button><button id="ask" disabled>Запросить версию</button><button class="stop" id="stop" disabled>Отключить</button></div><p class="hint">Закрой оригинальное приложение PJCAN и отключи телефон от адаптера. Тестируй на стоянке. После подключения нажми «Запросить версию». В конце нажми «Отключить».</p><p id="state" aria-live="polite">Готовность проверяется…</p></section>
+<section class="panel"><div class="config"><label>Метод записи<select id="method"><option>writeValue</option><option>writeValueWithResponse</option><option disabled>writeValueWithoutResponse</option></select></label><label>Порядок теста<select id="order"><option value="normal">Подписка → запрос</option><option value="first">Запрос → подписка</option></select></label></div><div class="controls"><strong class="settings">CC4 · Диагностика 1.3</strong><button class="primary" id="start">Подключиться</button><button id="ask" disabled>Запросить версию</button><button class="stop" id="stop" disabled>Отключить</button></div><p class="hint">Закрой оригинальное приложение PJCAN и отключи телефон от адаптера. Тестируй на стоянке. После подключения нажми «Запросить версию». В конце нажми «Отключить».</p><p id="state" aria-live="polite">Готовность проверяется…</p></section>
 <section class="panel toprow"><strong>Прошивка PJCAN · <span id="version">—</span></strong><span id="latency" aria-live="polite">—</span></section><div class="layout"><section class="panel"><h2>Этапы</h2><div class="steps" id="steps"></div><details><summary>UUID из PJCAN</summary><p>Сервис</p><div class="mono" id="svc"></div><p>Характеристика</p><div class="mono" id="chr"></div></details></section>
 <section class="panel"><div class="toprow"><h2>Журнал BLE</h2><div class="metrics"><span>TX: <strong id="tx">0</strong></span><span>RX: <strong id="rx">0</strong></span><span>Ошибки: <strong id="errors">0</strong></span></div></div><div class="journal" id="journal" role="log" aria-live="off"></div><div class="controls" style="margin-top:12px"><button id="copy">Копировать лог</button><button id="save">Скачать .txt</button><button id="clear">Очистить</button></div></section></div>
 </main><script>
@@ -87,7 +87,7 @@ class Bluetooth extends EventEmitter
 		let timer                    ;
 		const timeout = new Promise       ((_, reject) =>
 		{
-			timer = window.setTimeout(() => reject(new Error("Тайм-аут " + label)), 12000);
+			timer = window.setTimeout(() => reject(new Error("Тайм-аут " + label)), 15000);
 		});
 		try
 		{
@@ -128,10 +128,19 @@ class Bluetooth extends EventEmitter
 			if (id !== this.generation) return;
 			this.characteristic = ch;
 			ch.addEventListener("characteristicvaluechanged", this.receive);
-			await this.step(id, "startNotifications", () => ch.startNotifications());
+			const p = ch.properties;
+			this.log("GATT properties " + JSON.stringify({
+				read: p.read,
+				write: p.write,
+				writeWithoutResponse: p.writeWithoutResponse,
+				notify: p.notify,
+				indicate: p.indicate
+			}));
+			this.log("Доступные методы " + this.methods.join(", "));
+			if (!this.deferSubscription) await this.subscribe();
 			if (id !== this.generation) return;
 			this.ready = true;
-			this.log("Подписка активна");
+			if (!this.subscribed) this.log("Подписка отложена до завершения TX");
 			this.emit(BLUETOOTH_EVENT_CONNECTED, TConnectedStatus.CONNECT);
 		}
 		catch (error)
@@ -158,6 +167,7 @@ class Bluetooth extends EventEmitter
 	{
 		this.generation++;
 		this.ready = false;
+		this.subscribed = false;
 		this.busy = false;
 		const device = this.device;
 		this.device = undefined;
@@ -182,14 +192,54 @@ class Bluetooth extends EventEmitter
 		if (this.busy || this.device) this.finish("Отключено", TConnectedStatus.DISCONNECT);
 	}
 
-	/** PJ82 4.2: Version.get(true), API 4.1. Never accept a caller-supplied payload. */
-	async requestVersion()               
+	deferSubscription = false;
+	subscribed = false;
+
+	async subscribe()               
 	{
 		const ch = this.characteristic;
-		if (!this.connected || !ch || !ch.properties.write) throw new Error("GATT write недоступна");
+		const id = this.generation;
+		if (!ch || this.subscribed) return;
+		await this.step(id, "startNotifications", () => ch.startNotifications());
+		if (id !== this.generation) return;
+		this.subscribed = true;
+		this.log("Подписка активна");
+	}
+
+	get methods()          
+	{
+		const ch = this.characteristic;
+		const methods           = [];
+		if (!ch) return methods;
+		if (ch.properties.write && typeof ch.writeValue === "function") methods.push("writeValue");
+		if (ch.properties.write && typeof ch.writeValueWithResponse === "function")
+		{
+			methods.push("writeValueWithResponse");
+		}
+		if (ch.properties.writeWithoutResponse && typeof ch.writeValueWithoutResponse === "function")
+		{
+			methods.push("writeValueWithoutResponse");
+		}
+		return methods;
+	}
+
+	/** PJ82 Version.get(true). No arbitrary data, fallback methods or retries. */
+	async requestVersion(method         = "writeValue")               
+	{
+		const ch = this.characteristic;
+		if (!this.connected || !ch || !this.methods.includes(method)) throw new Error("Метод недоступен");
 		const packet = new Uint8Array([0, 0, 0]);
-		if (typeof ch.writeValueWithResponse === "function") await ch.writeValueWithResponse(packet);
-		else await ch.writeValue(packet);
+		switch (method)
+		{
+			case "writeValue":
+				return ch.writeValue(packet);
+			case "writeValueWithResponse":
+				return ch.writeValueWithResponse(packet);
+			case "writeValueWithoutResponse":
+				return ch.writeValueWithoutResponse(packet);
+			default:
+				throw new Error("Метод недоступен");
+		}
 	}
 
 	/** Deliberately reject even the app's startup queries in this diagnostic branch. */
@@ -234,6 +284,9 @@ window.addEventListener('unhandledrejection',e=>record('Promise '+String(e.reaso
 function busy(active){
   el('start').disabled=active||!navigator.bluetooth||!isSecureContext;
   el('stop').disabled=!active;
+  el('order').disabled=active;
+  el('method').disabled=active;
+  if(!active) for(const opt of el('method').options) opt.disabled=opt.value==='writeValueWithoutResponse';
 }
 function state(message){el('state').textContent=message;}
 let last='',rx=0;
@@ -246,6 +299,7 @@ ble.addEventListener('Diagnostic',e=>{
   record(last,ok?'ok':last.startsWith('RX ')?'rx':'info');
 });
 function showRx(){
+  if(!ble.subscribed) return state('Нажми «Запросить версию». До подписки ответ может быть пропущен.');
   state(rx?'Подписка активна · Получены данные PJCAN':'Подписка активна · Можно запросить версию');
 }
 let pending=null,tx=0;
@@ -253,6 +307,7 @@ function finishRequest(q){
   if(q!==pending) return;
   clearTimeout(q.timer);
   pending=null;
+  el('method').disabled=false;
   el('ask').disabled=!ble.connected;
 }
 function complete(q){
@@ -261,31 +316,51 @@ function complete(q){
 }
 el('ask').onclick=async()=>{
   if(pending||!ble.connected) return;
-  const q={start:performance.now()};
+  const method=el('method').value;
+  if(!ble.methods.includes(method)) return;
+  const q={start:performance.now(),method,first:!ble.subscribed,phase:'TX'};
   pending=q;
+  el('method').disabled=true;
   el('ask').disabled=true;
   el('version').textContent='—';
   el('latency').textContent='Ожидание ответа…';
-  record('TX запрос версии · 00 00 00','tx');
+  record('TX '+method+' · 00 00 00 · '+(q.first?'до подписки':'после подписки'),'tx');
+  state('Отправка · '+method);
+  function watch(){
+  clearTimeout(q.timer);
   q.timer=setTimeout(()=>{
     if(q!==pending) return;
-    const msg=q.written?'Нет ответа с версией за 8 с':'Запись GATT не подтверждена за 8 с';
+    const msg=q.phase==='TX'?'Запись GATT не завершена за 15 с':q.phase==='subscribe'?'Подписка не завершена за 15 с':q.first?'Нет RX за 15 с · ответ мог прийти до подписки':'Нет ответа с версией за 15 с';
     record(msg,'error');
     el('latency').textContent=msg;
     finishRequest(q);
     ble.disconnect();
-  },8000);
+  },15000);
+  }
+  watch();
   try{
-    await ble.requestVersion();
+    await ble.requestVersion(method);
     if(q!==pending) return;
-    q.written=true;
+
     el('tx').textContent=++tx;
-    record('TX подтверждён · '+Math.round(performance.now()-q.start)+' мс','ok');
+    record('TX '+method+' завершён · '+Math.round(performance.now()-q.start)+' мс','ok');
+    if(q.first){
+      q.phase='subscribe';
+      watch();
+      await ble.subscribe();
+      if(q!==pending)return;
+      if(!rx) stage(4,'active','Ожидание');
+      record('Ответ до начала подписки мог быть пропущен','warn');
+    }
+    q.written=true;
+    q.phase='RX';
+    watch();
+    state(q.version?'Версия получена':q.first?'Подписка активна · ранний ответ мог быть пропущен':'Ожидание версии · до 15 с');
     complete(q);
   }catch(error){
     if(q!==pending) return;
-    record('Ошибка TX · '+String(error),'error');
-    el('latency').textContent='Ошибка отправки';
+    record('Ошибка '+q.phase+' · '+String(error),'error');
+    el('latency').textContent='Ошибка '+q.phase;
     finishRequest(q);
     ble.disconnect();
   }
@@ -293,7 +368,7 @@ el('ask').onclick=async()=>{
 ble.addEventListener('Receive',event=>{
   el('rx').textContent=++rx;
   stage(4,'ok','Получен');
-  if(ble.connected) showRx();
+  if(ble.connected&&!pending) showRx();
   const q=pending,v=event.detail;
   if(!q||q.version) return;
   if(v.byteLength!==7||v.getUint8(0)!==0||v.getUint16(1,true)!==4||!v.getUint8(3)){
@@ -305,13 +380,24 @@ ble.addEventListener('Receive',event=>{
   const elapsed=Math.round(performance.now()-q.start);
   el('latency').textContent='Ответ за '+elapsed+' мс';
   record('Прошивка '+q.version+' · '+elapsed+' мс','ok');
+  if(q.written) state('Версия получена');
   complete(q);
 });
 ble.addEventListener('Connected',e=>{
   if(e.detail===TConnectedStatus.CONNECT){
-    el('ask').disabled=false;
-    if(!rx) stage(4,'active','Ожидание');
-    showRx();
+    const select=el('method');
+    for(const opt of select.options) opt.disabled=!ble.methods.includes(opt.value);
+    select.disabled=false;
+    if(!ble.methods.includes(select.value)){
+      record('Выбранный метод недоступен · '+select.value,'warn');
+      select.value='';
+      state('Проверь выбранный метод перед запросом');
+    }
+    el('ask').disabled=!select.value;
+    select.onchange=()=>{el('ask').disabled=!ble.connected||!!pending||!ble.methods.includes(select.value);};
+    if(!ble.subscribed) stage(3,'idle','После TX');
+    if(ble.subscribed&&!rx) stage(4,'active','Ожидание');
+    if(select.value) showRx(); else state('Выбери доступный метод записи');
   }else{
     if(pending){
       el('latency').textContent='Запрос прерван';
@@ -319,6 +405,7 @@ ble.addEventListener('Connected',e=>{
     }
     el('ask').disabled=true;
     busy(false);
+    if(!el('method').value) el('method').value='writeValue';
     state(last);
     const failed=e.detail===TConnectedStatus.NO_CONNECT;
     rows.forEach((row,i)=>{
@@ -329,6 +416,8 @@ ble.addEventListener('Connected',e=>{
 });
 el('start').onclick=()=>{
   busy(true);
+  ble.deferSubscription=el('order').value==='first';
+  record('CC4 1.3 · '+el('method').value+' · '+(ble.deferSubscription?'запрос → подписка':'подписка → запрос'));
   el('ask').disabled=true;
   el('tx').textContent=tx=0;
   el('version').textContent=el('latency').textContent='—';
@@ -353,5 +442,5 @@ el('save').onclick=()=>{
 };
 busy(false);
 state(el('start').disabled?'Открой по HTTPS в Chrome с Web Bluetooth':'Готово к подключению');
-record('CC4 1.2 · Версия по запросу · '+navigator.userAgent);
+record('CC4 1.3 · Версия по запросу · '+navigator.userAgent);
 </script></body></html>
