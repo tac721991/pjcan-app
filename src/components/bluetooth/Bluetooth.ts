@@ -11,7 +11,7 @@ export const BLUETOOTH_EVENT_CONNECTED = "Connected"; // Событие подк
 export const BLUETOOTH_EVENT_RECEIVE = "Receive"; // Событие входящих данных
 export const BLUETOOTH_EVENT_SEND = "Send"; // Событие исходящих данных
 
-/** CC4 diagnostic build. No writes or automatic reconnects. */
+/** CC4 diagnostic build. Manual version query only. No automatic reconnects. */
 export class Bluetooth extends EventEmitter
 {
 	private device?: BluetoothDevice;
@@ -163,6 +163,16 @@ export class Bluetooth extends EventEmitter
 	disconnect(): void
 	{
 		if (this.busy || this.device) this.finish("Отключено", TConnectedStatus.DISCONNECT);
+	}
+
+	/** PJ82 4.2: Version.get(true), API 4.1. Never accept a caller-supplied payload. */
+	async requestVersion(): Promise<void>
+	{
+		const ch = this.characteristic;
+		if (!this.connected || !ch || !ch.properties.write) throw new Error("GATT write недоступна");
+		const packet = new Uint8Array([0, 0, 0]);
+		if (typeof ch.writeValueWithResponse === "function") await ch.writeValueWithResponse(packet);
+		else await ch.writeValue(packet);
 	}
 
 	/** Deliberately reject even the app's startup queries in this diagnostic branch. */
