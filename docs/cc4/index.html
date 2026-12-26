@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Диагностика BLE PJCAN 4.2 для TEYES CC4"><title>PJCAN BLE Diagnostics</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--panel:#19212b;--line:#344354;--muted:#a5b7c7;--accent:#62d7ee;--ok:#79e5ae;--bad:#ff9a93;--warn:#ffd18a}*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:#edf5fc}main{max-width:1150px;margin:auto;padding:18px}header{display:flex;justify-content:space-between;align-items:start;gap:16px;margin:8px 0 18px}h1{font-size:clamp(23px,3vw,34px);margin:0;font-weight:730}h2{font-size:18px;margin:0 0 10px}p{margin:6px 0;color:var(--muted)}.tag{border:1px solid #39664f;border-radius:6px;padding:8px;color:var(--ok);white-space:nowrap;font-weight:650}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}label{display:block;color:var(--muted);font-size:14px;margin-bottom:5px}select,button{font:inherit;border:1px solid #526378;background:#242f3c;color:#fff;border-radius:8px;padding:12px 15px;min-height:48px}select{max-width:100%;width:100%}button{cursor:pointer;font-weight:650}button:disabled{opacity:.4;cursor:default}button.primary{background:var(--accent);color:#10222c;border-color:var(--accent)}button.stop{border-color:#956461;color:#ffb5b1}.settings{flex:1;min-width:245px}.layout{display:grid;grid-template-columns: minmax(230px,1fr) minmax(0,2.3fr);gap:14px}.steps{display:grid;gap:7px}.step{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #2e3b48;font-size:14px}.step span:last-child{color:var(--muted);text-align:right}.step[data-state=ok] span:last-child{color:var(--ok)}.step[data-state=error] span:last-child{color:var(--bad)}.step[data-state=active] span:last-child{color:var(--accent)}.journal{background:#0b1017;border:1px solid #32404e;border-radius:8px;padding:12px;height:340px;overflow:auto;font:13px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.line{margin-bottom:4px}.line.ok{color:var(--ok)}.line.error{color:var(--bad)}.line.warn{color:var(--warn)}.line.rx{color:var(--accent)}.toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.metrics{display:flex;gap:14px;color:var(--muted);margin-bottom:8px;font-size:14px}.metrics strong{color:white}.hint{font-size:14px}.mono{font:13px ui-monospace,monospace;overflow-wrap:anywhere;color:var(--accent)}details{margin-top:10px}summary{cursor:pointer;font-weight:650}a{color:var(--accent)}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}.tag{font-size:12px}header{align-items:center}.controls button{flex:1}.journal{height:300px}}
+</style></head><body><main>
+<header><div><h1>PJCAN · Bluetooth</h1><p>TEYES CC4 · PJCAN 4.2 · Mazda 3 BK</p></div><div class="tag">Без команд автомобилю</div></header>
+<section class="panel"><div class="controls"><strong class="settings">CC4 · Диагностика 1.1</strong><button class="primary" id="start">Подключиться</button><button class="stop" id="stop" disabled>Отключить</button></div><p class="hint">Закрой оригинальное приложение PJCAN и отключи телефон от адаптера. Тестируй на стоянке. После теста нажми «Отключить».</p><p id="state" aria-live="polite">Готовность проверяется…</p></section>
+<div class="layout"><section class="panel"><h2>Этапы</h2><div class="steps" id="steps"></div><details><summary>UUID из PJCAN</summary><p>Сервис</p><div class="mono" id="svc"></div><p>Характеристика</p><div class="mono" id="chr"></div></details></section>
+<section class="panel"><div class="toprow"><h2>Журнал BLE</h2><div class="metrics"><span>RX: <strong id="rx">0</strong></span><span>Ошибки: <strong id="errors">0</strong></span></div></div><div class="journal" id="journal" role="log" aria-live="off"></div><div class="controls" style="margin-top:12px"><button id="copy">Копировать лог</button><button id="save">Скачать .txt</button><button id="clear">Очистить</button></div></section></div>
+</main><script>
+"use strict";
+// Standalone browser build of the diagnostic Bluetooth.ts transport.
+// Only the event bridge is substituted so Vue and the CAN command queue never load.
+const TConnectedStatus = {NO_CONNECT:0,CONNECT:1,WAIT_CONNECT:2,DISCONNECT:3};
+class EventEmitter extends EventTarget {
+  emit(name,detail){ this.dispatchEvent(new CustomEvent(name,{detail})); }
+}
+/* eslint-disable no-undef */
+
+
+
+
+const BLUETOOTH_SERVICE_UUID = "cc9e7b30-9834-488f-b762-aa62f5022dd4";
+const BLUETOOTH_CHARACTERISTIC_UUID = "cc9e7b31-9834-488f-b762-aa62f5022dd4";
+const BLUETOOTH_SIZE_MAX = 512;
+
+const BLUETOOTH_EVENT_CONNECTED = "Connected"; // Событие подключения
+const BLUETOOTH_EVENT_RECEIVE = "Receive"; // Событие входящих данных
+const BLUETOOTH_EVENT_SEND = "Send"; // Событие исходящих данных
+
+/** CC4 diagnostic build. No writes or automatic reconnects. */
+class Bluetooth extends EventEmitter
+{
+	        device                  ;
+	        characteristic                                    ;
+	        generation = 0;
+	        busy = false;
+	        ready = false;
+	        received = 0;
+	         counterReSendMax        ;
+
+	constructor(counterReSendMax         = 6)
+	{
+		super();
+		this.counterReSendMax = counterReSendMax;
+	}
+
+	get connected()         
+	{
+		return this.ready && !!this.device?.gatt?.connected;
+	}
+
+	        log(message        )      
+	{
+		console.info("[PJCAN CC4]", message);
+		this.emit("Diagnostic", message);
+	}
+
+	async requestBluetoothDevice()                          
+	{
+		if (!navigator.bluetooth) throw new Error("Web Bluetooth недоступен");
+		return navigator.bluetooth.requestDevice({ filters: [{ services: [BLUETOOTH_SERVICE_UUID] }] });
+	}
+
+	async connect()               
+	{
+		if (this.busy || this.device) return;
+		this.busy = true;
+		const id = ++this.generation;
+		try
+		{
+			this.log("Выбор PJCAN");
+			const device = await this.requestBluetoothDevice();
+			if (id === this.generation) await this.reconnect(device);
+		}
+		catch (error)
+		{
+			if (id === this.generation) this.finish(String(error), TConnectedStatus.NO_CONNECT);
+		}
+	}
+
+	        async step   (id        , label        , run                  )            
+	{
+		if (id !== this.generation) throw new Error("Отменено");
+		const start = performance.now();
+		this.log("BEGIN " + label);
+		let timer                    ;
+		const timeout = new Promise       ((_, reject) =>
+		{
+			timer = window.setTimeout(() => reject(new Error("Тайм-аут " + label)), 12000);
+		});
+		try
+		{
+			const result = await Promise.race([run(), timeout]);
+			if (id !== this.generation) throw new Error("Отменено");
+			this.log("OK " + label + " · " + Math.round(performance.now() - start) + " мс");
+			return result;
+		}
+		finally
+		{
+			window.clearTimeout(timer);
+		}
+	}
+
+	async reconnect(device                 )               
+	{
+		if (this.device) return;
+		const id = ++this.generation;
+		this.device = device;
+		this.busy = true;
+		this.received = 0;
+		device.addEventListener("gattserverdisconnected", this.lost);
+		window.addEventListener("pagehide", this.closePage);
+		try
+		{
+			const gatt = device.gatt;
+			if (!gatt) throw new Error("GATT недоступен");
+			const server = await this.step(id, "GATT", async () =>
+			{
+				const result = await gatt.connect();
+				if (id !== this.generation && this.device?.gatt !== gatt) gatt.disconnect();
+				return result;
+			});
+			const service = await this.step(id, "Service " + BLUETOOTH_SERVICE_UUID,
+				() => server.getPrimaryService(BLUETOOTH_SERVICE_UUID));
+			const ch = await this.step(id, "Characteristic " + BLUETOOTH_CHARACTERISTIC_UUID,
+				() => service.getCharacteristic(BLUETOOTH_CHARACTERISTIC_UUID));
+			if (id !== this.generation) return;
+			this.characteristic = ch;
+			ch.addEventListener("characteristicvaluechanged", this.receive);
+			await this.step(id, "startNotifications", () => ch.startNotifications());
+			if (id !== this.generation) return;
+			this.ready = true;
+			this.log("Подписка активна");
+			this.emit(BLUETOOTH_EVENT_CONNECTED, TConnectedStatus.CONNECT);
+		}
+		catch (error)
+		{
+			if (id === this.generation) this.finish(String(error), TConnectedStatus.NO_CONNECT);
+		}
+	}
+
+	                 receive = (event       )       =>
+	{
+		if (event.target !== this.characteristic) return;
+		const value = this.characteristic?.value;
+		if (!value?.byteLength) return;
+		const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+		this.log("RX " + (++this.received) + " · " +
+			Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" "));
+		this.emit(BLUETOOTH_EVENT_RECEIVE, value);
+	};
+
+	                 lost = ()       => this.finish("Связь потеряна", TConnectedStatus.DISCONNECT);
+	                 closePage = ()       => this.disconnect();
+
+	        finish(reason        , status                  )      
+	{
+		this.generation++;
+		this.ready = false;
+		this.busy = false;
+		const device = this.device;
+		this.device = undefined;
+		this.characteristic?.removeEventListener("characteristicvaluechanged", this.receive);
+		this.characteristic = undefined;
+		window.removeEventListener("pagehide", this.closePage);
+		device?.removeEventListener("gattserverdisconnected", this.lost);
+		try
+		{
+			device?.gatt?.disconnect();
+		}
+		catch (error)
+		{
+			this.log("disconnect " + String(error));
+		}
+		this.log(reason);
+		this.emit(BLUETOOTH_EVENT_CONNECTED, status);
+	}
+
+	disconnect()      
+	{
+		if (this.busy || this.device) this.finish("Отключено", TConnectedStatus.DISCONNECT);
+	}
+
+	/** Deliberately reject even the app's startup queries in this diagnostic branch. */
+	send(data                      )               
+	{
+		this.log("TX заблокирован · " + (data?.byteLength ?? 0) + " байт");
+		return Promise.reject(new Error("CC4 diagnostic mode"));
+	}
+}
+const ble = new Bluetooth();
+const el = id => document.getElementById(id);
+const log = [];
+el('svc').textContent = BLUETOOTH_SERVICE_UUID;
+el('chr').textContent = BLUETOOTH_CHARACTERISTIC_UUID;
+const labels = ['GATT','Service','Characteristic','startNotifications','RX'];
+const rows = labels.map((name,i)=>{
+  const row=document.createElement('div');
+  row.className='step';
+  row.innerHTML='<span>'+['Соединение','Сервис','Характеристика','Подписка','Первый пакет'][i]+'</span><span>—</span>';
+  el('steps').append(row);
+  return row;
+});
+function stage(i,status,label){
+  rows[i].dataset.state=status;
+  rows[i].lastElementChild.textContent=label;
+}
+function record(message,kind='info'){
+  const line=new Date().toISOString()+' '+message;
+  log.push(line);
+  if(log.length>5000) log.shift();
+  const item=document.createElement('div');
+  item.className='line '+kind;
+  item.textContent=line;
+  const panel=el('journal');
+  panel.append(item);
+  if(panel.children.length>500) panel.firstChild.remove();
+  panel.scrollTop=panel.scrollHeight;
+  if(kind==='error') el('errors').textContent=Number(el('errors').textContent)+1;
+}
+window.addEventListener('error',e=>record('JS '+e.message+' '+e.lineno,'error'));
+window.addEventListener('unhandledrejection',e=>record('Promise '+String(e.reason),'error'));
+function busy(active){
+  el('start').disabled=active||!navigator.bluetooth||!isSecureContext;
+  el('stop').disabled=!active;
+}
+function state(message){el('state').textContent=message;}
+let last='',rx=0;
+ble.addEventListener('Diagnostic',e=>{
+  last=e.detail;
+  const ok=last.startsWith('OK ');
+  const step=labels.indexOf(last.split(' ')[1]);
+  if(step>=0) stage(step,ok?'ok':'active',ok?'OK':'…');
+  if(last.startsWith('BEGIN ')) state(last.slice(6));
+  record(last,ok?'ok':last.startsWith('RX ')?'rx':'info');
+});
+function showRx(){
+  state(rx?'Подписка активна · Получены данные PJCAN':'Подписка активна · Ожидание данных без запросов');
+}
+ble.addEventListener('Receive',()=>{
+  el('rx').textContent=++rx;
+  stage(4,'ok','Получен');
+  if(ble.connected) showRx();
+});
+ble.addEventListener('Connected',e=>{
+  if(e.detail===TConnectedStatus.CONNECT){
+    if(!rx) stage(4,'active','Ожидание');
+    showRx();
+  }else{
+    busy(false);
+    state(last);
+    const failed=e.detail===TConnectedStatus.NO_CONNECT;
+    rows.forEach((row,i)=>{
+      if(row.dataset.state==='active') stage(i,failed?'error':'idle',failed?'Ошибка':'—');
+    });
+    if(failed) record('Подключение прервано','error');
+  }
+});
+el('start').onclick=()=>{
+  busy(true);
+  rx=0;
+  el('rx').textContent=0;
+  rows.forEach((_,i)=>stage(i,'idle','—'));
+  state('Выбери PJCAN');
+  return ble.connect();
+};
+el('stop').onclick=()=>ble.disconnect();
+el('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(log.join('\n'));record('Скопировано','ok');}
+  catch(e){record(String(e)+' · Скачай файл TXT','error');}
+};
+el('clear').onclick=()=>{log.length=0; el('journal').replaceChildren(); el('errors').textContent=0;};
+el('save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([log.join('\n')],{type:'text/plain;charset=utf-8'}));
+  a.download='pjcan-cc4-'+Date.now()+'.txt';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+busy(false);
+state(el('start').disabled?'Открой по HTTPS в Chrome с Web Bluetooth':'Готово к подключению');
+record('CC4 1.1 · Только уведомления · '+navigator.userAgent);
+</script></body></html>
