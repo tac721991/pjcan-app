@@ -70,7 +70,7 @@ export class Bluetooth extends EventEmitter
 		let timer: number | undefined;
 		const timeout = new Promise<never>((_, reject) =>
 		{
-			timer = window.setTimeout(() => reject(new Error("Тайм-аут " + label)), 12000);
+			timer = window.setTimeout(() => reject(new Error("Тайм-аут " + label)), 15000);
 		});
 		try
 		{
@@ -111,10 +111,19 @@ export class Bluetooth extends EventEmitter
 			if (id !== this.generation) return;
 			this.characteristic = ch;
 			ch.addEventListener("characteristicvaluechanged", this.receive);
-			await this.step(id, "startNotifications", () => ch.startNotifications());
+			const p = ch.properties;
+			this.log("GATT properties " + JSON.stringify({
+				read: p.read,
+				write: p.write,
+				writeWithoutResponse: p.writeWithoutResponse,
+				notify: p.notify,
+				indicate: p.indicate
+			}));
+			this.log("Доступные методы " + this.methods.join(", "));
+			if (!this.deferSubscription) await this.subscribe();
 			if (id !== this.generation) return;
 			this.ready = true;
-			this.log("Подписка активна");
+			if (!this.subscribed) this.log("Подписка отложена до завершения TX");
 			this.emit(BLUETOOTH_EVENT_CONNECTED, TConnectedStatus.CONNECT);
 		}
 		catch (error)
@@ -141,6 +150,7 @@ export class Bluetooth extends EventEmitter
 	{
 		this.generation++;
 		this.ready = false;
+		this.subscribed = false;
 		this.busy = false;
 		const device = this.device;
 		this.device = undefined;
@@ -165,14 +175,54 @@ export class Bluetooth extends EventEmitter
 		if (this.busy || this.device) this.finish("Отключено", TConnectedStatus.DISCONNECT);
 	}
 
-	/** PJ82 4.2: Version.get(true), API 4.1. Never accept a caller-supplied payload. */
-	async requestVersion(): Promise<void>
+	deferSubscription = false;
+	subscribed = false;
+
+	async subscribe(): Promise<void>
 	{
 		const ch = this.characteristic;
-		if (!this.connected || !ch || !ch.properties.write) throw new Error("GATT write недоступна");
+		const id = this.generation;
+		if (!ch || this.subscribed) return;
+		await this.step(id, "startNotifications", () => ch.startNotifications());
+		if (id !== this.generation) return;
+		this.subscribed = true;
+		this.log("Подписка активна");
+	}
+
+	get methods(): string[]
+	{
+		const ch = this.characteristic;
+		const methods: string[] = [];
+		if (!ch) return methods;
+		if (ch.properties.write && typeof ch.writeValue === "function") methods.push("writeValue");
+		if (ch.properties.write && typeof ch.writeValueWithResponse === "function")
+		{
+			methods.push("writeValueWithResponse");
+		}
+		if (ch.properties.writeWithoutResponse && typeof ch.writeValueWithoutResponse === "function")
+		{
+			methods.push("writeValueWithoutResponse");
+		}
+		return methods;
+	}
+
+	/** PJ82 Version.get(true). No arbitrary data, fallback methods or retries. */
+	async requestVersion(method: string = "writeValue"): Promise<void>
+	{
+		const ch = this.characteristic;
+		if (!this.connected || !ch || !this.methods.includes(method)) throw new Error("Метод недоступен");
 		const packet = new Uint8Array([0, 0, 0]);
-		if (typeof ch.writeValueWithResponse === "function") await ch.writeValueWithResponse(packet);
-		else await ch.writeValue(packet);
+		switch (method)
+		{
+			case "writeValue":
+				return ch.writeValue(packet);
+			case "writeValueWithResponse":
+				return ch.writeValueWithResponse(packet);
+			case "writeValueWithoutResponse":
+				return ch.writeValueWithoutResponse(packet);
+			default:
+				throw new Error("Метод недоступен");
+		}
 	}
 
 	/** Deliberately reject even the app's startup queries in this diagnostic branch. */
