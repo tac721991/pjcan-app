@@ -287,7 +287,7 @@ internal class VehicleArtView(context:Context, model:VisualTelemetry) : Automoti
         text(c,"Сигналы ремней · В / П",669f,394f,15f,muted,maxWidth=190f)
         text(c,sensors?.let {"${flag(it.driverBelt)} / ${flag(it.passengerBelt)}"}?:"—",990f,394f,16f,bright,true,130f,Paint.Align.RIGHT)
         text(c,"Повороты",669f,421f,15f,muted)
-        text(c,sensors?.let{listOfNotNull("←".takeIf{it.left},"→".takeIf{it.right}).joinToString(" ").ifEmpty{"Выкл."}}?:"—",
+        text(c,sensors?.let{signal -> listOfNotNull("←".takeIf{signal.left},"→".takeIf{signal.right}).joinToString(" ").ifEmpty{"Выкл."}}?:"—",
             990f,421f,18f,activeColor(sensors?.let{it.left||it.right}),true,100f,Paint.Align.RIGHT)
     }
 
