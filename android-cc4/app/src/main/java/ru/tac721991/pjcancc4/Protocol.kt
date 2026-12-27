@@ -24,13 +24,13 @@ object Protocol {
         Query.CLIMATE, Query.DOORS, Query.SENSORS, Query.TEMPERATURE)
 
     // PJ82RU/pjcan-app branches 4.1/4.2: OnboardConfig, OnboardAction, TButtonExec.
-    // Allowlisted display buttons only; action 25 did not reliably enter INFO on the tested BK.
+    // Seven manual display actions used on the tested Mazda 3 BK.
     const val ONBOARD_CONFIG_ID = 0x40
     const val ONBOARD_ACTION_ID = 0x42
     const val MAZDA_3_BK = 1
     enum class OnboardButton(val code: Int, val title: String, val longPress: Boolean = false) {
         INFO(19, "INFO"), CLOCK(20, "CLOCK"), HOURS(21, "Часы +"),
-        MINUTES(22, "Минуты +"), FORMAT(23, "12/24 ч"), ROUND_MINUTES(24, "Минуты → 00"),
+        MINUTES(22, "Минуты +"), FORMAT(23, "24/12 ч"),
         HOLD_INFO(26, "Удержание INFO", true), HOLD_CLOCK(27, "Удержание CLOCK", true)
     }
     data class OnboardConfig(val carModel: Int, val lcdEnabled: Boolean, val clock24: Boolean)
@@ -60,23 +60,6 @@ object Protocol {
             else if (!isOnboardAck(data)) return false
             responseReceived = true
             return true
-        }
-    }
-
-    /** One explicit user-requested sequence, not a retry. Three INFO writes, never overlapping. */
-    class InfoEntrySequence {
-        var confirmed = 0
-            private set
-        val nextButton: OnboardButton? get() = if (confirmed < 3) OnboardButton.INFO else null
-        fun acknowledge() {
-            check(nextButton != null) { "INFO sequence already complete" }
-            confirmed++
-        }
-        companion object {
-            const val TARGET_INTERVAL_MS = 220L
-            const val MIN_GAP_MS = 40L
-            fun nextDelayMs(writeElapsedMs: Long): Long =
-                maxOf(MIN_GAP_MS, TARGET_INTERVAL_MS - writeElapsedMs)
         }
     }
 

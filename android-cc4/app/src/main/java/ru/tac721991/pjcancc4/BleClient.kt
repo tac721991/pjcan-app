@@ -60,8 +60,6 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private var onboardTimer: Runnable? = null
     private var onboardCooldownUntil = 0L
     private var onboardSentAt = 0L
-    private var infoEntry: Protocol.InfoEntrySequence? = null
-    private val infoEntryNext = Runnable { continueInfoEntry() }
     private var lastDevice: Protocol.Reading.Device? = null
     private var lastMovement: Protocol.Reading.Movement? = null
     private var lastSensors: Protocol.Reading.Sensors? = null
@@ -84,7 +82,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
     private fun updateOnboardControls() {
         val eligible = streamEligible()
-        val busy = onboardExchange != null || infoEntry != null
+        val busy = onboardExchange != null
         val canCheck = eligible && !busy
         val canSend = canCheck && onboard?.carModel == Protocol.MAZDA_3_BK
         val canHold = canSend && SystemClock.elapsedRealtime() >= onboardCooldownUntil
@@ -92,7 +90,6 @@ class BleClient(private val context: Context, private val listener: Listener) {
             state != State.STREAMING || stopRequested -> "Запусти наблюдение на стоящем автомобиле."
             version != Protocol.Reading.Version(4, 1, 8, 1) -> "Управление проверяется только на прошивке 4.1.8.1."
             !eligible -> "Нужны свежие показания: PJCAN 4.2, ACC включён, скорость 0."
-            infoEntry != null -> "Вход в БК: ${infoEntry?.confirmed}/3 INFO…"
             busy -> "Обмен с БК…"
             onboard == null -> "Проверь модель автомобиля перед управлением."
             onboard?.carModel != Protocol.MAZDA_3_BK -> "Модель в PJCAN не Mazda 3 BK (ID ${onboard?.carModel}). Команды заблокированы."
@@ -106,44 +103,14 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
 
     fun checkOnboard() {
-        if (!streamEligible() || onboardExchange != null || infoEntry != null) { updateOnboardControls(); return }
+        if (!streamEligible() || onboardExchange != null) { updateOnboardControls(); return }
         onboard = null
         beginOnboard(Protocol.OnboardExchange(null))
     }
 
     fun pressOnboard(button: Protocol.OnboardButton) {
-        if (!streamEligible() || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null || infoEntry != null ||
+        if (!streamEligible() || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null ||
             (button.longPress && SystemClock.elapsedRealtime() < onboardCooldownUntil)) { updateOnboardControls(); return }
-        beginOnboard(Protocol.OnboardExchange(button))
-    }
-
-    fun enterInfoMode() {
-        if (!streamEligible() || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null || infoEntry != null) {
-            updateOnboardControls(); return
-        }
-        infoEntry = Protocol.InfoEntrySequence()
-        log("БК: начало ручной серии 3× INFO, интервал TX около 220 мс")
-        continueInfoEntry()
-    }
-
-    private fun cancelInfoEntry(reason: String) {
-        handler.removeCallbacks(infoEntryNext)
-        val sequence = infoEntry ?: return
-        infoEntry = null
-        log("БК: серия INFO прервана (${sequence.confirmed}/3): $reason; без повторов")
-        listener.onboardResult("Вход в БК прерван (${sequence.confirmed}/3). Проверь дисплей.")
-    }
-
-    private fun continueInfoEntry() {
-        val sequence = infoEntry ?: return
-        if (!streamEligible() || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null) {
-            cancelInfoEntry("нет условий для очередной команды")
-            updateOnboardControls()
-            if (stopRequested) sendStreamStop()
-            return
-        }
-        val button = sequence.nextButton ?: return
-        log("БК: INFO ${sequence.confirmed + 1}/3")
         beginOnboard(Protocol.OnboardExchange(button))
     }
 
@@ -200,27 +167,12 @@ class BleClient(private val context: Context, private val listener: Listener) {
         } else {
             val elapsed = SystemClock.elapsedRealtime() - onboardSentAt
             log("БК ${button.title}: запись GATT подтверждена; задержка $elapsed мс; дополнительный ответ 42 не требуется")
-            val series = infoEntry
-            if (series != null && button == Protocol.OnboardButton.INFO) {
-                series.acknowledge()
-                if (series.nextButton == null) {
-                    infoEntry = null
-                    log("БК: серия 3× INFO завершена (3 записи GATT)")
-                    listener.onboardResult("3× INFO отправлено. Проверь переход в БК; далее обычный INFO.")
-                } else if (stopRequested || !streamEligible()) {
-                    cancelInfoEntry("поток остановлен или данные недоступны")
-                } else {
-                    listener.onboardResult("INFO ${series.confirmed}/3 отправлено…")
-                    handler.postDelayed(infoEntryNext, Protocol.InfoEntrySequence.nextDelayMs(elapsed))
-                }
-            } else {
-                val hint = when (button) {
-                    Protocol.OnboardButton.HOLD_CLOCK -> "Дождись мигания штатных часов, затем H/M."
-                    Protocol.OnboardButton.ROUND_MINUTES -> "Проверь дисплей; округление может завершать настройку."
-                    else -> "Проверь штатный дисплей."
-                }
-                listener.onboardResult("${button.title}: отправлено по BLE. $hint")
+            val hint = when (button) {
+                Protocol.OnboardButton.HOLD_CLOCK -> "Дождись мигания штатных часов, затем H/M."
+                Protocol.OnboardButton.HOLD_INFO -> "Дождись переключения штатного дисплея, затем INFO."
+                else -> "Проверь штатный дисплей."
             }
+            listener.onboardResult("${button.title}: отправлено по BLE. $hint")
             if (button.longPress) {
                 onboardCooldownUntil = SystemClock.elapsedRealtime() + 2000
                 handler.removeCallbacks(cooldownRefresh)
@@ -587,7 +539,6 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private fun sendStreamStop() {
         if (state == State.STREAM_STOP) return
         cancelTimer()
-        cancelInfoEntry("остановка потока")
         updateOnboardControls()
         // Never start a second GATT operation while a display transaction is pending.
         if (onboardExchange != null) return
@@ -724,7 +675,6 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (state == State.SCANNING) { stopScan(); return }
         cancelTimer()
         cancelOnboardTimer()
-        cancelInfoEntry("соединение закрывается")
         handler.removeCallbacks(cooldownRefresh)
         onboardCooldownUntil = 0L
         if (onboardExchange != null) log("БК: ожидавшаяся операция прервана, не повторяем")

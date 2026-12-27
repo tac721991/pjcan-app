@@ -3,7 +3,6 @@ package ru.tac721991.pjcancc4
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -110,7 +109,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("PJCAN • v0.3.3", 13f, muted))
+        head.addView(text("PJCAN • v0.3.4", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -185,7 +184,7 @@ class MainActivity : Activity(), BleClient.Listener {
         setContentView(root)
         state(BleClient.State.IDLE)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.3.3, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.3.4, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -227,28 +226,21 @@ class MainActivity : Activity(), BleClient.Listener {
         group.addView(trip, LinearLayout.LayoutParams(0, -2, 1f))
         layout.addView(group, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
         fun command(button: Protocol.OnboardButton, label: String = button.title): Button = action(label) {
-            if (button == Protocol.OnboardButton.HOLD_INFO) {
-                AlertDialog.Builder(this).setTitle("Удерживать INFO?")
-                    .setMessage("Штатный БК может сбросить накопленные показания расхода. Продолжить?")
-                    .setNegativeButton("Отмена", null)
-                    .setPositiveButton("Сбросить") { _, _ -> client.pressOnboard(button) }.show()
-            } else client.pressOnboard(button)
+            client.pressOnboard(button)
         }.also { if (button.longPress) holdControlButtons.add(it) else controlButtons.add(it) }
         clock.addView(text("Штатные часы", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
-        clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK"))
-        clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Настройка (удержание CLOCK)"))
-        clock.addView(buttonRow(command(Protocol.OnboardButton.HOURS), command(Protocol.OnboardButton.MINUTES)),
+        clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK · часы"))
+        clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Уд. CLOCK · настройка"))
+        clock.addView(buttonRow(command(Protocol.OnboardButton.HOURS, "H · часы +"), command(Protocol.OnboardButton.MINUTES, "M · минуты +")),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         clock.addAction(command(Protocol.OnboardButton.FORMAT))
-        clock.addAction(command(Protocol.OnboardButton.ROUND_MINUTES, "Округлить до :00"))
-        clock.addView(text("После удержания CLOCK дождись мигания часов. Округление до :00 — отдельная команда; если настройка завершилась, снова удерживай CLOCK.", 12f, muted))
+        clock.addView(text("После уд. CLOCK дождись мигания часов.", 12f, muted))
         trip.addView(text("Бортовой компьютер", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
-        trip.addAction(action("Вход в БК · 3× INFO") { client.enterInfoMode() }.also { controlButtons.add(it) })
+        trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Уд. INFO · вход в БК"))
         trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий показатель"))
-        trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Сброс · удержание INFO"))
-        trip.addView(text("Из режима часов — «Вход в БК», затем INFO. На часы — CLOCK. Проверяй результат на штатном дисплее.", 12f, muted),
+        trip.addView(text("Уд. INFO — из режима часов. Если БК уже открыт, удержание INFO может сбросить расход. Для перелистывания — INFO.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        layout.addView(text("Используй только на стоянке. Серия INFO запускается только вручную. Записи настроек PJCAN нет.", 12f, muted),
+        layout.addView(text("Используй только на стоянке. Действия удержания выполняются с задержкой. Записи настроек PJCAN нет.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         return ScrollView(this).apply { addView(layout); isFillViewport = true }
     }
