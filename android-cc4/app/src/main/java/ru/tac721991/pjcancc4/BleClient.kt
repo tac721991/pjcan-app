@@ -236,6 +236,20 @@ class BleClient(private val context: Context, private val listener: Listener) {
         setState(State.IDLE)
     }
 
+    /** Reconnect only to an explicitly selected and previously verified address. */
+    fun connectSaved(address: String) {
+        if (state != State.IDLE) return
+        try {
+            val a = adapter ?: error("Bluetooth недоступен")
+            check(a.isEnabled) { "Включи Bluetooth" }
+            check(BluetoothAdapter.checkBluetoothAddress(address)) { "Некорректный адрес PJCAN" }
+            connect(a.getRemoteDevice(address))
+        } catch (e: Exception) {
+            log("Автоподключение: $e")
+            setState(State.IDLE)
+        }
+    }
+
     fun connect(device: BluetoothDevice) {
         if (state == State.SCANNING) stopScan()
         if (state != State.IDLE) return
