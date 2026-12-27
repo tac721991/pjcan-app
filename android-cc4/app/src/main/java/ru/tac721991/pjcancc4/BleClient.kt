@@ -548,7 +548,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
     private fun enterStream() {
         if (state == State.STREAM_START) {
-            log("ChoiceValue: поток принят, интервал запрошен 500 мс")
+            log("ChoiceValue: поток принят, интервал запрошен ${Protocol.STREAM_INTERVAL_MS} мс")
             setState(State.STREAMING)
         }
         timeout(4_000) { streamFailed("Поток остановился (4 сек без данных)") }

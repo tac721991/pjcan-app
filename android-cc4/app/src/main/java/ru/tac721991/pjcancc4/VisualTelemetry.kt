@@ -17,6 +17,10 @@ internal class VisualTelemetry {
     val sensors get() = data[Protocol.Query.SENSORS] as? Protocol.Reading.Sensors
     val temperature get() = data[Protocol.Query.TEMPERATURE] as? Protocol.Reading.Temperature
 
+    // PJ41 exposes ACC, parking brake, reverse, turn pulses and high beam.
+    // No separate ignition, low-beam or position-lamp field is available.
+    val liveSensors get() = sensors?.takeIf { live }
+    val lamps get() = VehicleLamps.from(liveSensors)
     val flowFan: Int get() = climate?.takeIf { live && it.on && it.fan in 1..7 }?.fan ?: 0
     val setpoint: Double? get() = climate?.takeIf { it.on && !it.ambient }?.temperature
     val setpointCelsius:Double? get()=climate?.let{ cl->
@@ -32,5 +36,26 @@ internal class VisualTelemetry {
         listOf("Передняя левая" to it.frontLeft, "Передняя правая" to it.frontRight,
             "Задняя левая" to it.rearLeft, "Задняя правая" to it.rearRight,
             "Багажник" to it.trunk)
+    }
+}
+
+
+internal enum class BeltStatus { UNKNOWN, UNFASTENED, FASTENED }
+
+/** Display-only interpretation; the PJ CAN bit is the seatbelt warning, not occupancy. */
+internal data class VehicleLamps(
+    val left:Boolean?, val right:Boolean?, val reverse:Boolean?, val highBeam:Boolean?,
+    val angelEyes:Boolean?, val driverBelt:BeltStatus, val passengerBelt:BeltStatus
+) {
+    companion object {
+        fun from(s:Protocol.Reading.Sensors?):VehicleLamps {
+            fun belt(warning:Boolean?)=when {
+                s?.acc!=true || warning==null -> BeltStatus.UNKNOWN
+                warning -> BeltStatus.UNFASTENED
+                else -> BeltStatus.FASTENED
+            }
+            return VehicleLamps(s?.left,s?.right,s?.reverse,s?.highBeam,
+                s?.let{it.acc && !it.handbrake},belt(s?.driverBelt),belt(s?.passengerBelt))
+        }
     }
 }

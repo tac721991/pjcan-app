@@ -100,7 +100,7 @@ class ProtocolTest {
         assertEquals(Protocol.Reading.Temperature(null, null), Protocol.decode(t, frame(t, 0, 21, -5)))
     }
     @Test fun choiceStartAndStopMatchPublishedLoop() {
-        assertArrayEquals(byteArrayOf(0x10, 9, 0, 2, 0x03, 0x91.toByte(), 0xa1.toByte(),
+        assertArrayEquals(byteArrayOf(0x10, 9, 0, 1, 0x03, 0x91.toByte(), 0xa1.toByte(),
             0xb1.toByte(), 0x71, 0x81.toByte(), 0xc1.toByte(), 0xd1.toByte()), Protocol.streamStart())
         assertArrayEquals(byteArrayOf(0x10, 1, 0, 0), Protocol.streamStop())
     }

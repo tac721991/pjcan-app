@@ -139,12 +139,18 @@ class MainActivity : Activity(), BleClient.Listener {
     }
     private fun pageHeader(label:String):LinearLayout=LinearLayout(this).apply {
         orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+        val heading=text(label,18f,AutomotiveColors.bright).apply {
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            setSingleLine(true)
+            setHorizontallyScrolling(false)
+        }
+        val headingWidth=kotlin.math.ceil(heading.paint.measureText(label)).toInt()+dp(14)
         val title=column().apply {
-            addView(text(label,18f,AutomotiveColors.bright).apply {typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)})
+            addView(heading,LinearLayout.LayoutParams(-1,-2))
             addView(View(this@MainActivity).apply {background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(AutomotiveColors.red,Color.TRANSPARENT))}, LinearLayout.LayoutParams(dp(54),dp(2)).apply {topMargin=dp(3)})
         }
-        addView(title,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(10)})
+        addView(title,LinearLayout.LayoutParams(maxOf(dp(80),headingWidth),-2).apply{marginEnd=dp(10)})
         addView(object:View(this@MainActivity){
             private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(canvas:android.graphics.Canvas){
@@ -240,7 +246,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.6.0",12f,muted),10,12,2)
+        versionText = fit(text("v0.6.1",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this)
@@ -296,7 +302,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(6)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.6.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.6.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -704,7 +710,7 @@ class MainActivity : Activity(), BleClient.Listener {
         if (::connectionStatus.isInitialized && connectionStatus.text.toString() != message) connectionStatus.text = message
         if (active && live) {
             val mode = when (state) {
-                BleClient.State.STREAMING -> "Онлайн • поток PJCAN / 500 мс"
+                BleClient.State.STREAMING -> "Онлайн • поток PJCAN / ${Protocol.STREAM_INTERVAL_MS} мс"
                 BleClient.State.STREAM_START -> "Запуск циклического потока…"
                 BleClient.State.STREAM_STOP -> "Остановка потока…"
                 else -> "Наблюдение • запрос данных"
@@ -718,7 +724,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.6.0"
+            versionText.text = "v0.6.1"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -765,7 +771,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.6.0"
+            versionText.text = "PJCAN $reading  ·  v0.6.1"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }

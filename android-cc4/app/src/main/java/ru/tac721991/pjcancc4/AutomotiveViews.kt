@@ -101,36 +101,24 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
     init {contentDescription="Автомобиль: скорость, обороты, двери, багажник, ремни, повороты и параметры поездки"}
     override fun drawPage(c:Canvas){
         val movement=model.movement;val engine=model.engine;val device=model.device;val fuel=model.fuel;val sensors=model.sensors;val doors=model.doors
-        val stage=RectF(0f,56f,636f,H-45f)
+        val lamps=model.lamps
+        val stage=RectF(-3f,57f,644f,H-43f)
         val cellW=car.width/2;val cellH=car.height/2;val pose=model.leftDoorPose?:0
         val crop=Rect((pose%2)*cellW,(pose/2)*cellH,(pose%2+1)*cellW,(pose/2+1)*cellH)
+        // The studio photograph blends into the same dark surface, not a separate card.
+        bloom(c,stage.centerX(),stage.centerY(),stage.width()*.5f,stage.height()*.5f,Color.rgb(52,113,128),47)
+        val photo=c.saveLayer(stage,null)
         val hero=fit(c,car,stage,crop)
-        fade(c,hero.left,hero.top,hero.width(),min(26f,hero.height()*.10f),bg,Color.TRANSPARENT,true)
-        fade(c,hero.left,hero.bottom-22f,hero.width(),22f,Color.TRANSPARENT,bg,true)
-        fade(c,hero.left,hero.top,25f,hero.height(),bg,Color.TRANSPARENT)
-        fade(c,hero.right-25f,hero.top,25f,hero.height(),Color.TRANSPARENT,bg)
-        fun illuminatedDoor(rear:Boolean){
-            fun x(v:Float)=hero.left+hero.width()*v/630f
-            fun y(v:Float)=hero.top+hero.height()*v/354f
-            val path=Path().apply{
-                if(!rear){moveTo(x(334f),y(153f));cubicTo(x(371f),y(111f),x(426f),y(90f),x(476f),y(88f))
-                    lineTo(x(445f),y(161f));lineTo(x(440f),y(274f));lineTo(x(338f),y(264f))}
-                else if(pose==2){moveTo(x(461f),y(66f));lineTo(x(548f),y(80f));lineTo(x(540f),y(151f));lineTo(x(508f),y(246f));lineTo(x(453f),y(233f))}
-                else{moveTo(x(470f),y(65f));lineTo(x(569f),y(82f));lineTo(x(558f),y(151f));lineTo(x(526f),y(248f));lineTo(x(465f),y(233f))}
-            }
-            p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeJoin=Paint.Join.ROUND;p.strokeCap=Paint.Cap.ROUND
-            p.color=Color.argb(38,255,177,70);p.strokeWidth=5f;c.drawPath(path,p)
-            p.color=Color.argb(195,255,192,103);p.strokeWidth=1.1f;c.drawPath(path,p)
-        }
-        if(doors?.frontLeft==true)illuminatedDoor(false)
-        if(doors?.rearLeft==true)illuminatedDoor(true)
-        title(c,"АВТОМОБИЛЬ")
-        text(c,"Mazda 3 BK",20f,75f,22f,bright,true)
-        text(c,"Хэтчбек · 2007",20f,96f,14f,muted)
-        topHairline(c,310f,48f,802f)
+        feather(c,hero)
+        c.restoreToCount(photo)
+        drawHeroLighting(c,hero,lamps)
+        text(c,"Mazda 3",20f,39f,33f,bright,true)
+        fade(c,20f,48f,110f,3f,red,Color.TRANSPARENT)
+        text(c,"BK · Хэтчбек · 2007",20f,68f,15f,muted)
+        topHairline(c,265f,48f,802f)
         val speed=movement?.speed?.takeIf{it.isFinite()}?.roundToInt()?.toString()?:"—"
-        text(c,speed,985f,39f,43f,bright,true,178f,Paint.Align.RIGHT)
-        text(c,"км/ч",985f,56f,13f,muted,false,130f,Paint.Align.RIGHT)
+        text(c,speed,985f,43f,51f,bright,true,178f,Paint.Align.RIGHT)
+        text(c,"км/ч",985f,59f,14f,muted,false,130f,Paint.Align.RIGHT)
         fade(c,649f,62f,1f,H-72f,Color.rgb(49,62,66),Color.TRANSPARENT,true)
         val rightX=664f;val rightEnd=986f
         val rpmSpace=54f
@@ -144,11 +132,12 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         p.shader=RadialGradient(center,topRect.centerY(),topH*.72f,intArrayOf(Color.argb(37,40,107,117),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
         c.drawRect(rightX,topY,rightEnd,topY+topH,p);p.shader=null
         drawOverhead(c,topRect,doors)
+        drawOverheadLighting(c,topRect,lamps)
         val side1=rightX+32f;val side2=rightEnd-32f
-        glyph(c,AutoGlyph.LEFT,side1,topY+topH*.23f,28f,tone(sensors?.left,AutomotiveColors.green))
-        glyph(c,AutoGlyph.RIGHT,side2,topY+topH*.23f,28f,tone(sensors?.right,AutomotiveColors.green))
-        glyph(c,AutoGlyph.BELT,side1,topY+topH*.72f,30f,tone(sensors?.driverBelt,red))
-        glyph(c,AutoGlyph.BELT,side2,topY+topH*.72f,30f,tone(sensors?.passengerBelt,red))
+        glyph(c,AutoGlyph.LEFT,side1,topY+topH*.23f,28f,tone(lamps.left,AutomotiveColors.green))
+        glyph(c,AutoGlyph.RIGHT,side2,topY+topH*.23f,28f,tone(lamps.right,AutomotiveColors.green))
+        glyph(c,AutoGlyph.BELT,side1,topY+topH*.72f,30f,beltColor(lamps.driverBelt))
+        glyph(c,AutoGlyph.BELT,side2,topY+topH*.72f,30f,beltColor(lamps.passengerBelt))
         separator(c,rightX,rowsTop,rightEnd-rightX)
         data class Metric(val icon:AutoGlyph,val label:String,val v:String,val unit:String,val mark:Int=AutomotiveColors.cyan)
         val metrics=listOf(
@@ -166,8 +155,8 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             text(c,shown,rightEnd,y+6.5f,19f,bright,false,150f,Paint.Align.RIGHT)
             separator(c,rightX,y+rowHeight/2,rightEnd-rightX)
         }
-        text(c,engine?.rpm?.toString()?:"—",rightEnd,H-19f,34f,bright,true,290f,Paint.Align.RIGHT)
-        text(c,"об/мин",rightEnd,H-3f,12f,muted,false,125f,Paint.Align.RIGHT)
+        text(c,engine?.rpm?.toString()?:"—",rightEnd,H-18f,43f,bright,true,290f,Paint.Align.RIGHT)
+        text(c,"об/мин",rightEnd,H-3f,13f,muted,false,125f,Paint.Align.RIGHT)
         separator(c,18f,H-43f,608f)
         val signals=listOf(Triple(AutoGlyph.POWER,"ACC",sensors?.acc),Triple(AutoGlyph.ENGINE,"ДВС",engine?.running),
             Triple(AutoGlyph.BRAKE,"Ручник",sensors?.handbrake),Triple(AutoGlyph.REVERSE,"R",sensors?.reverse))
@@ -179,6 +168,93 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             if(active==null)text(c,"—",x+105f,H-16f,12f,muted)
         }
         if(doors==null)text(c,"Состояние дверей —",20f,H-51f,12f,muted)
+    }
+
+    private fun beltColor(status:BeltStatus)=when(status){
+        BeltStatus.UNFASTENED->red
+        BeltStatus.FASTENED->AutomotiveColors.green
+        BeltStatus.UNKNOWN->AutomotiveColors.inactive
+    }
+
+    private fun feather(c:Canvas,r:RectF){
+        val colors=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE,Color.TRANSPARENT)
+        p.reset();p.isAntiAlias=true
+        p.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        p.shader=LinearGradient(r.left,r.top,r.right,r.top,colors,floatArrayOf(0f,.13f,.87f,1f),Shader.TileMode.CLAMP)
+        c.drawRect(r,p)
+        p.shader=LinearGradient(r.left,r.top,r.left,r.bottom,colors,floatArrayOf(0f,.115f,.82f,1f),Shader.TileMode.CLAMP)
+        c.drawRect(r,p)
+        p.xfermode=null;p.shader=null
+    }
+
+    /** Soft, local light bloom, not a colored contour around the body. */
+    private fun bloom(c:Canvas,x:Float,y:Float,rx:Float,ry:Float,col:Int,alpha:Int,angle:Float=0f){
+        if(rx<=0f || ry<=0f)return
+        c.save();c.translate(x,y);c.rotate(angle);c.scale(rx,ry)
+        p.reset();p.isAntiAlias=true
+        p.shader=RadialGradient(0f,0f,1f,intArrayOf(
+            Color.argb(alpha,Color.red(col),Color.green(col),Color.blue(col)),
+            Color.argb((alpha*.36f).toInt(),Color.red(col),Color.green(col),Color.blue(col)),
+            Color.TRANSPARENT),floatArrayOf(0f,.42f,1f),Shader.TileMode.CLAMP)
+        c.drawCircle(0f,0f,1f,p);p.shader=null;c.restore()
+    }
+    private fun lens(c:Canvas,x:Float,y:Float,rx:Float,ry:Float,col:Int,ring:Boolean=false,angle:Float=-12f){
+        bloom(c,x,y,rx*2.7f,ry*2.7f,col,108,angle)
+        c.save();c.rotate(angle,x,y)
+        p.reset();p.isAntiAlias=true;p.color=col
+        if(ring){p.style=Paint.Style.STROKE;p.strokeWidth=max(.8f,rx*.26f)}
+        else p.alpha=230
+        c.drawOval(x-rx,y-ry,x+rx,y+ry,p);c.restore()
+    }
+
+    private fun drawHeroLighting(c:Canvas,r:RectF,l:VehicleLamps){
+        fun x(t:Float)=r.left+r.width()*t
+        fun y(t:Float)=r.top+r.height()*t
+        val k=r.width()/630f
+        val white=Color.rgb(222,244,255)
+        // Projected light on the pavement, only while the reported beam is actually active.
+        if(l.highBeam==true){
+            bloom(c,x(.065f),y(.78f),r.width()*.16f,r.height()*.135f,white,72,-12f)
+            bloom(c,x(.315f),y(.595f),25f*k,13f*k,white,142,-12f)
+            lens(c,x(.305f),y(.595f),5.4f*k,5.6f*k,Color.WHITE)
+        }
+        // The two visible rings in the near headlight cluster.
+        if(l.angelEyes==true){
+            lens(c,x(.305f),y(.595f),5.4f*k,6.6f*k,white,true)
+            lens(c,x(.343f),y(.588f),4.6f*k,5.7f*k,white,true)
+            bloom(c,x(.131f),y(.551f),9f*k,8f*k,white,116)
+        }
+        if(l.left==true){
+            lens(c,x(.365f),y(.574f),6f*k,2.7f*k,amber)
+            lens(c,x(.914f),y(.391f),2.6f*k,5.5f*k,amber,false,24f)
+        }
+        if(l.right==true)lens(c,x(.127f),y(.557f),3f*k,2.9f*k,amber)
+        // Rear lamp is partly hidden in the three-quarter front view.
+        if(l.reverse==true)bloom(c,x(.922f),y(.415f),8f*k,6f*k,white,180,25f)
+    }
+
+    private fun drawOverheadLighting(c:Canvas,r:RectF,l:VehicleLamps){
+        fun x(t:Float)=r.left+r.width()*t
+        fun y(t:Float)=r.top+r.height()*t
+        val k=r.height()/150f
+        val white=Color.rgb(224,246,255)
+        if(l.angelEyes==true || l.highBeam==true){
+            for(t in listOf(.295f,.705f)){
+                bloom(c,x(t),y(.092f),6f*k,8f*k,white,if(l.highBeam==true)180 else 105)
+                lens(c,x(t),y(.092f),2.3f*k,3.8f*k,white,l.highBeam!=true,if(t<.5f)36f else -36f)
+            }
+        }
+        if(l.left==true){
+            lens(c,x(.284f),y(.126f),2.6f*k,3.3f*k,amber,false,28f)
+            lens(c,x(.263f),y(.907f),2.6f*k,4f*k,amber,false,-30f)
+        }
+        if(l.right==true){
+            lens(c,x(.716f),y(.126f),2.6f*k,3.3f*k,amber,false,-28f)
+            lens(c,x(.737f),y(.907f),2.6f*k,4f*k,amber,false,30f)
+        }
+        if(l.reverse==true)for(t in listOf(.32f,.68f)){
+            lens(c,x(t),y(.937f),2.7f*k,1.9f*k,white)
+        }
     }
 
     /** Two aligned overhead artworks independently tiled by door state. Each region is drawn once. */
@@ -199,14 +275,19 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
 
 internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveView(context,model){
     private val cabin=asset("cabin.jpg")
-    private val plume=asset("airflow.png")
-    private val spriteMatrix=Matrix()
+    private val air=AirflowRenderer()
+    private val flowAmounts=FloatArray(3)
+    private var animatedFan=0f
+    private var animatedTint=AirflowPalette.color(null)
+    private var lastFrame=0L
     init {contentDescription="Климат: заданная температура, вентилятор, направление потока, режимы и наружная температура"}
     override fun drawPage(c:Canvas){
         val cl=model.climate
         val footer=H-62f
         val imageFrame=RectF(181f,0f,1000f,footer-3f)
-        val r=cover(c,cabin,imageFrame)
+        // Real aspect ratio; some dark space above the dashboard for the windscreen airflow.
+        val cabinFrame=RectF(181f,24f,1000f,footer-4f)
+        val r=fit(c,cabin,cabinFrame)
         val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
         val fan=model.flowFan
         val tint=AirflowPalette.color(model.setpointCelsius)
@@ -214,45 +295,51 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         fun x(v:Float)=r.left+r.width()*v
         fun y(v:Float)=r.top+r.height()*v
         c.save();c.clipRect(imageFrame)
-        box(c,x(.471f),y(.284f),r.width()*.086f,r.height()*.029f,Color.rgb(128,12,16),1f)
+        // The temperature is centered wholly inside the actual drawn head unit.
         if(cl?.on==true){
-            val sx=x(.516f);val sy=y(.410f);val radius=r.width()*.033f
-            p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeWidth=2.1f;p.strokeCap=Paint.Cap.ROUND
-            val arc=RectF(sx-radius,sy-radius,sx+radius,sy+radius)
-            p.color=edge;c.drawArc(arc,193f,154f,false,p)
-            if(level!=null){p.color=tint;c.drawArc(arc,193f,154f*level/7f,false,p)}
-            text(c,model.setpoint?.let{decimal(it)+unit}?:"—",sx,sy+9f,12f,bright,true,radius*2,Paint.Align.CENTER)
+            val sx=x(.518f);val sy=y(.412f)
+            val size=(r.height()*.037f).coerceIn(10f,15f)
+            text(c,model.setpoint?.let{decimal(it)+unit}?:"—",sx,sy+size*.34f,
+                size,bright,true,r.width()*.12f,Paint.Align.CENTER)
         }
-        if(cl!=null && fan>0){
-            val seconds=SystemClock.elapsedRealtime()/1000.0
-            fun flow(a:Float,b:Float,ex:Float,ey:Float,width:Float,mirror:Boolean=false,offset:Double=0.0){
-                val sx=x(a);val sy=y(b)
-                val phase=seconds*(.50+fan*.18)+offset
-                val dx=x(ex)+sin(phase*.75).toFloat()*2.0f
-                val dy=y(ey)+sin(phase+1.6).toFloat()*2.5f
-                drawPlume(c,sx,sy,dx,dy,width*(.72f+fan*.066f),tint,fan,phase,mirror)
+        val now=SystemClock.elapsedRealtime()
+        val dt=if(lastFrame==0L) .033f else ((now-lastFrame)/1000f).coerceIn(.001f,.12f)
+        lastFrame=now
+        val blend=(1f-exp(-dt/ .14f)).coerceIn(0f,1f)
+        val targetFan=fan.toFloat()
+        if(!model.live || cl==null){
+            flowAmounts.fill(0f);animatedFan=0f;animatedTint=tint
+        }else{
+            val target=booleanArrayOf(fan>0 && cl.body,fan>0 && cl.feet,fan>0 && cl.windshield)
+            for(i in target.indices){
+                flowAmounts[i]+=( (if(target[i])1f else 0f)-flowAmounts[i])*blend
+                if(flowAmounts[i]<.005f)flowAmounts[i]=0f
             }
-            if(cl.body){
-                flow(.166f,.234f,.083f,.72f,94f,true,.2)
-                flow(.474f,.217f,.325f,.77f,130f,false,.8)
-                flow(.56f,.217f,.714f,.77f,130f,true,1.7)
-                flow(.831f,.234f,.94f,.72f,94f,false,2.4)
-            }
-            if(cl.feet){
-                flow(.434f,.629f,.35f,.83f,80f,false,1.0)
-                flow(.60f,.629f,.69f,.83f,80f,true,2.0)
-            }
-            if(cl.windshield){
-                flow(.387f,.10f,.29f,.015f,68f,true,.4)
-                flow(.485f,.078f,.43f,.008f,76f,false,1.2)
-                flow(.56f,.078f,.61f,.008f,76f,true,1.9)
-                flow(.659f,.10f,.76f,.015f,68f,false,2.6)
-            }
-            if(isShown && (cl.body||cl.feet||cl.windshield))postInvalidateDelayed(40L)
+            animatedFan+=(targetFan-animatedFan)*blend
+            fun channel(a:Int,b:Int)=(a+(b-a)*blend).roundToInt().coerceIn(0,255)
+            animatedTint=Color.rgb(channel(Color.red(animatedTint),Color.red(tint)),
+                channel(Color.green(animatedTint),Color.green(tint)),channel(Color.blue(animatedTint),Color.blue(tint)))
         }
+        val seconds=now/1000.0
+        fun flow(mode:Int,a:Float,b:Float,q:Float,e:Float,u:Float,v:Float,ex:Float,ey:Float,
+                 initial:Float,end:Float,offset:Double){
+            air.draw(c,r,a,b,q,e,u,v,ex,ey,initial,end,animatedTint,flowAmounts[mode],animatedFan,seconds,offset)
+        }
+        // Windshield: broad low-profile fan following the glass, not detached cones.
+        flow(2,.295f,.085f,.295f,.043f,.267f,-.015f,.23f,-.092f,.17f,.23f,.2)
+        flow(2,.505f,.071f,.505f,.023f,.505f,-.025f,.505f,-.105f,.215f,.27f,.4)
+        flow(2,.714f,.085f,.714f,.043f,.741f,-.015f,.78f,-.092f,.17f,.23f,.6)
+        // Feet: wide under-dash outlets, aligned with the middle of each seat/footwell.
+        flow(1,.304f,.633f,.304f,.73f,.292f,.83f,.282f,.97f,.127f,.18f,.18)
+        flow(1,.739f,.633f,.739f,.73f,.742f,.83f,.757f,.97f,.127f,.18f,.56)
+        // Face: each stream starts across the width of its actual grille.
+        flow(0,.168f,.229f,.168f,.36f,.205f,.44f,.24f,.68f,.052f,.13f,.0)
+        flow(0,.471f,.201f,.471f,.35f,.392f,.45f,.34f,.70f,.060f,.15f,.12)
+        flow(0,.562f,.201f,.562f,.35f,.643f,.45f,.68f,.70f,.061f,.15f,.32)
+        flow(0,.831f,.229f,.831f,.36f,.802f,.44f,.77f,.68f,.052f,.13f,.48)
+        if(isShown && (fan>0 || flowAmounts.any{it>.005f}))postInvalidateDelayed(33L)
         c.restore()
         // The illustration is centered with its original aspect ratio; feather the top/bottom edges.
-        fade(c,181f,r.top,819f,15f,bg,Color.TRANSPARENT,true)
         fade(c,181f,r.bottom-18f,819f,18f,Color.TRANSPARENT,bg,true)
         fade(c,181f,0f,105f,footer,bg,Color.TRANSPARENT)
         box(c,0f,0f,181f,footer,bg)
@@ -276,31 +363,6 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         glyph(c,AutoGlyph.THERMOMETER,30f,footer-32f,24f,muted,cyan)
         text(c,model.temperature?.outside?.let{decimal(it)+" °C"}?:"—",50f,footer-25f,24f,bright,false,132f)
         drawClimateFooter(c,footer,cl)
-    }
-
-    private fun drawPlume(c:Canvas,sx:Float,sy:Float,ex:Float,ey:Float,width:Float,tint:Int,fan:Int,phase:Double,mirror:Boolean){
-        val dx=ex-sx;val dy=ey-sy;val length=hypot(dx,dy)
-        if(length<2f)return
-        val nx=dy/length*width*(if(mirror)-1f else 1f)
-        val ny=-dx/length*width*(if(mirror)-1f else 1f)
-        val src=floatArrayOf(plume.width*.5f,plume.height*.047f,plume.width.toFloat(),plume.height*.047f,
-            plume.width*.5f,plume.height*.94f)
-        val dst=floatArrayOf(sx,sy,sx+nx/2,sy+ny/2,ex,ey)
-        spriteMatrix.reset();if(!spriteMatrix.setPolyToPoly(src,0,dst,0,3))return
-        p.reset();p.isAntiAlias=true;p.isFilterBitmap=true;p.colorFilter=PorterDuffColorFilter(tint,PorterDuff.Mode.SRC_IN)
-        p.alpha=(83+fan*17+(sin(phase)*8).roundToInt()).coerceIn(0,255)
-        c.drawBitmap(plume,spriteMatrix,p)
-        // Moving diffuse glow, masked by the same plume; small offscreen drawing layer only.
-        val bounds=RectF(0f,0f,plume.width.toFloat(),plume.height.toFloat());spriteMatrix.mapRect(bounds)
-        val wave=((phase*.20)%1.0).toFloat()
-        val a=(wave-.28f).coerceAtLeast(0f);val b=wave.coerceIn(.02f,.98f);val end=(wave+.28f).coerceAtMost(1f)
-        if(a<b && b<end){
-            val layer=c.saveLayer(bounds,null)
-            p.alpha=60+fan*7;c.drawBitmap(plume,spriteMatrix,p)
-            p.reset();p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.TRANSPARENT),floatArrayOf(a,b,end),Shader.TileMode.CLAMP)
-            p.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN);c.drawRect(bounds,p)
-            p.xfermode=null;p.shader=null;c.restoreToCount(layer)
-        }
     }
 
     private fun drawClimateFooter(c:Canvas,y:Float,cl:Protocol.Reading.Climate?){

@@ -46,4 +46,26 @@ class VisualTelemetryTest {
         assertTrue(state.opened!!.none{it.second})
         state.clear(); assertNull(state.opened); assertFalse(state.live)
     }
+    @Test fun lampAndBeltStatesUseOnlyLiveSensorBits() {
+        val visual=VisualTelemetry()
+        val inputs=Protocol.Reading.Sensors(true,false,true,true,false,true,false,true)
+        visual.reading(Protocol.Query.SENSORS,inputs)
+        assertNull(visual.lamps.angelEyes)
+        assertEquals(BeltStatus.UNKNOWN,visual.lamps.driverBelt)
+        visual.live=true
+        assertEquals(true,visual.lamps.angelEyes)
+        assertEquals(true,visual.lamps.left)
+        assertEquals(false,visual.lamps.right)
+        assertEquals(true,visual.lamps.highBeam)
+        assertEquals(true,visual.lamps.reverse)
+        assertEquals(BeltStatus.UNFASTENED,visual.lamps.driverBelt)
+        assertEquals(BeltStatus.FASTENED,visual.lamps.passengerBelt)
+        visual.reading(Protocol.Query.SENSORS,inputs.copy(handbrake=true))
+        assertEquals(false,visual.lamps.angelEyes)
+        visual.reading(Protocol.Query.SENSORS,inputs.copy(acc=false,handbrake=false))
+        assertEquals(false,visual.lamps.angelEyes)
+        assertEquals(BeltStatus.UNKNOWN,visual.lamps.passengerBelt)
+        visual.unavailable(Protocol.Query.SENSORS)
+        assertNull(visual.lamps.left)
+    }
 }

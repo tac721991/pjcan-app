@@ -74,10 +74,11 @@ object Protocol {
         }
     }
 
-    /** Same read-only 500 ms ChoiceValue loop as the published 4.2 web client. */
+    /** Read-only ChoiceValue: repeat is an integer count of 250 ms intervals. */
     const val CHOICE_ID = 0x10
+    const val STREAM_INTERVAL_MS = 250
     fun streamStart(): ByteArray =
-        byteArrayOf(CHOICE_ID.toByte(), (telemetryQueries.size + 1).toByte(), 0, 2) +
+        byteArrayOf(CHOICE_ID.toByte(), (telemetryQueries.size + 1).toByte(), 0, (STREAM_INTERVAL_MS / 250).toByte()) +
             telemetryQueries.map { it.id.toByte() }.toByteArray()
     fun streamStop(): ByteArray = byteArrayOf(CHOICE_ID.toByte(), 1, 0, 0)
 
