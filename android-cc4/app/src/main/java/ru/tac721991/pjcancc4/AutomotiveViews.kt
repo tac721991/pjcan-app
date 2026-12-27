@@ -308,7 +308,7 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         separator(c,7f,y,986f)
         val active=cl?.takeIf{it.on}
         val cy=y+(H-y)*.51f
-        val modes=active?.let{listOfNotNull("Лицо".takeIf{it.body},"Ноги".takeIf{it.feet},"Стекло".takeIf{it.windshield}).joinToString(" + ")}.orEmpty()
+        val modes=active?.let{climate->listOfNotNull("Лицо".takeIf{climate.body},"Ноги".takeIf{climate.feet},"Стекло".takeIf{climate.windshield}).joinToString(" + ")}.orEmpty()
         val widths=floatArrayOf(90f,145f,140f,255f,220f,150f)
         var at=0f
         widths.forEachIndexed{i,w->
