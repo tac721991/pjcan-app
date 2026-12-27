@@ -36,7 +36,7 @@ internal abstract class AutomotiveView(context:Context,protected val model:Visua
     protected val medium=Typeface.create("sans-serif-medium",Typeface.NORMAL)
     protected var H=440f
         private set
-    init {setBackgroundColor(bg);importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES}
+    init {importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES}
     protected fun asset(name:String):Bitmap=context.assets.open(name).use { requireNotNull(BitmapFactory.decodeStream(it)) }
     final override fun onDraw(canvas:Canvas){
         super.onDraw(canvas)
@@ -218,6 +218,13 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             bloom(c,x(.315f),y(.595f),25f*k,13f*k,white,142,-12f)
             lens(c,x(.305f),y(.595f),5.4f*k,5.6f*k,Color.WHITE)
         }
+        // The source photograph includes reflections in the cold rings. Dim them
+        // when the live state is off; add light only when the condition is true.
+        if(l.angelEyes!=true && l.highBeam!=true){
+            val shadow=Color.rgb(9,15,19)
+            bloom(c,x(.305f),y(.595f),8f*k,9f*k,shadow,155)
+            bloom(c,x(.343f),y(.588f),7f*k,8f*k,shadow,145)
+        }
         // The two visible rings in the near headlight cluster.
         if(l.angelEyes==true){
             lens(c,x(.305f),y(.595f),5.4f*k,6.6f*k,white,true)
@@ -274,8 +281,24 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
 }
 
 internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveView(context,model){
-    private val cabin=asset("cabin.jpg")
+    private val cabin=softCabin(asset("cabin.jpg"))
     private val air=AirflowRenderer()
+    // Feather once at load time; the 30 fps animation does not allocate a photo-sized layer.
+    private fun softCabin(source:Bitmap):Bitmap{
+        val result=Bitmap.createBitmap(source.width,source.height,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(result)
+        val maskPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source,0f,0f,maskPaint)
+        val w=source.width.toFloat();val h=source.height.toFloat()
+        val mask=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE,Color.TRANSPARENT)
+        maskPaint.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        maskPaint.shader=LinearGradient(0f,0f,w,0f,mask,floatArrayOf(0f,.115f,.955f,1f),Shader.TileMode.CLAMP)
+        canvas.drawRect(0f,0f,w,h,maskPaint)
+        maskPaint.shader=LinearGradient(0f,0f,0f,h,mask,floatArrayOf(0f,.055f,.87f,1f),Shader.TileMode.CLAMP)
+        canvas.drawRect(0f,0f,w,h,maskPaint)
+        source.recycle()
+        return result
+    }
     private val flowAmounts=FloatArray(3)
     private var animatedFan=0f
     private var animatedTint=AirflowPalette.color(null)
@@ -339,10 +362,6 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         flow(0,.831f,.229f,.831f,.36f,.802f,.44f,.77f,.68f,.052f,.13f,.48)
         if(isShown && (fan>0 || flowAmounts.any{it>.005f}))postInvalidateDelayed(33L)
         c.restore()
-        // The illustration is centered with its original aspect ratio; feather the top/bottom edges.
-        fade(c,181f,r.bottom-18f,819f,18f,Color.TRANSPARENT,bg,true)
-        fade(c,181f,0f,105f,footer,bg,Color.TRANSPARENT)
-        box(c,0f,0f,181f,footer,bg)
         val swoop=Path().apply{moveTo(3f,77f);cubicTo(12f,23f,45f,4f,116f,4f)}
         p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeWidth=1.7f;p.strokeCap=Paint.Cap.ROUND
         p.shader=LinearGradient(3f,77f,116f,4f,intArrayOf(Color.TRANSPARENT,red,Color.TRANSPARENT),floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
@@ -366,7 +385,7 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
     }
 
     private fun drawClimateFooter(c:Canvas,y:Float,cl:Protocol.Reading.Climate?){
-        fade(c,0f,y,1000f,H-y,Color.rgb(16,19,21),bg,true)
+        fade(c,0f,y,1000f,H-y,Color.argb(184,16,22,26),Color.argb(214,7,9,10),true)
         separator(c,7f,y,986f)
         val active=cl?.takeIf{it.on}
         val cy=y+(H-y)*.51f

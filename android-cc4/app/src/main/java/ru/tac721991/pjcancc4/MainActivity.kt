@@ -124,8 +124,10 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun rounded(color: Int, radius: Int = 9) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
-    private fun darkCard(radius:Int=12) = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(17,20,22),Color.rgb(10,12,13))
+    private fun darkCard(radius:Int=12,translucent:Boolean=true) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, intArrayOf(
+            Color.argb(if(translucent)188 else 255,24,33,40),
+            Color.argb(if(translucent)148 else 255,12,16,20))
     ).apply { cornerRadius=dp(radius).toFloat() }
     private fun controlBackground(): StateListDrawable = StateListDrawable().apply {
         addState(intArrayOf(-android.R.attr.state_enabled),rounded(Color.rgb(13,15,16),8))
@@ -167,7 +169,7 @@ class MainActivity : Activity(), BleClient.Listener {
         setPadding(dp(6),dp(5),dp(8),dp(9))
     }
     private fun styleDialog(dialog: AlertDialog) {
-        dialog.window?.setBackgroundDrawable(darkCard(14))
+        dialog.window?.setBackgroundDrawable(darkCard(14,false))
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(muted)
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(AutomotiveColors.bright)
@@ -213,11 +215,10 @@ class MainActivity : Activity(), BleClient.Listener {
         window.navigationBarColor = bg
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(bg)
+            background=MazdaAtmosphere()
             setPadding(dp(3), dp(1), dp(5), dp(3))
         }
         val rail=column().apply{
-            setBackgroundColor(bg)
             setPadding(dp(2),0,dp(2),dp(2))
         }
         status=text("●",15f,AutomotiveColors.red).apply{
@@ -523,7 +524,6 @@ class MainActivity : Activity(), BleClient.Listener {
 
     private fun createControlPage(): LinearLayout {
         val layout = column().apply {
-            background = rounded(bg)
             setPadding(dp(7), dp(5), dp(7), dp(5))
         }
         layout.addView(pageHeader("БК / ЧАСЫ"),LinearLayout.LayoutParams(-1,-2))
