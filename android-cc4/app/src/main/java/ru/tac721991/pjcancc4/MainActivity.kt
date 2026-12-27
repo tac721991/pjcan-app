@@ -109,7 +109,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("PJCAN • v0.3.1", 13f, muted))
+        head.addView(text("PJCAN • v0.3.2", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -184,7 +184,7 @@ class MainActivity : Activity(), BleClient.Listener {
         setContentView(root)
         state(BleClient.State.IDLE)
         onboardControls(false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.3.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.3.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -241,6 +241,7 @@ class MainActivity : Activity(), BleClient.Listener {
         clock.addView(buttonRow(command(Protocol.OnboardButton.FORMAT), command(Protocol.OnboardButton.ROUND_MINUTES)),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         trip.addView(text("Бортовой компьютер", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        trip.addAction(command(Protocol.OnboardButton.TOGGLE_INFO_CLOCK, "Часы ↔ БК"))
         trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий показатель"))
         trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Сброс · удержание INFO"))
         trip.addView(text("Результат проверяй на штатном дисплее. Подтверждение BLE не гарантирует изменение показаний.", 12f, muted),

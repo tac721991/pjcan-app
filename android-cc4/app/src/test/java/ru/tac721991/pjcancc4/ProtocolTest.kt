@@ -134,8 +134,8 @@ class ProtocolTest {
             Protocol.OnboardButton.INFO to 19, Protocol.OnboardButton.CLOCK to 20,
             Protocol.OnboardButton.HOURS to 21, Protocol.OnboardButton.MINUTES to 22,
             Protocol.OnboardButton.FORMAT to 23, Protocol.OnboardButton.ROUND_MINUTES to 24,
-            Protocol.OnboardButton.HOLD_INFO to 26, Protocol.OnboardButton.HOLD_CLOCK to 27)
-        assertEquals(8, Protocol.OnboardButton.entries.size)
+            Protocol.OnboardButton.TOGGLE_INFO_CLOCK to 25, Protocol.OnboardButton.HOLD_INFO to 26, Protocol.OnboardButton.HOLD_CLOCK to 27)
+        assertEquals(9, Protocol.OnboardButton.entries.size)
         for ((button, code) in expected) {
             assertArrayEquals(byteArrayOf(0x42, 2, 0, 0, code.toByte()), Protocol.onboardAction(button))
         }
