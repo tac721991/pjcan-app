@@ -20,7 +20,9 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun log(message: String)
         fun state(state: State)
         fun found(device: BluetoothDevice, name: String, rssi: Int)
-        fun version(version: String)
+        fun reading(query: Protocol.Query, reading: Protocol.Reading)
+        fun unavailable(query: Protocol.Query, reason: String)
+        fun polling(active: Boolean, live: Boolean)
     }
 
     enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, READY, QUERYING }
@@ -34,7 +36,14 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private var state = State.IDLE
     private var sentAt = 0L
     private var writeConfirmed = false
-    private var reply: String? = null
+    private var reply: Protocol.Reading? = null
+    private var pending: Protocol.Query? = null
+    private var version: Protocol.Reading.Version? = null
+    private val queue = ArrayDeque<Protocol.Query>()
+    private val timedOut = mutableSetOf<Protocol.Query>()
+    private var batch = false
+    private var live = false
+    private val nextQuery = Runnable { advanceBatch() }
     private fun log(msg: String) = listener.log(msg)
     private fun setState(value: State) { state = value; listener.state(value) }
 
@@ -163,10 +172,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
         override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = onGatt(gatt) {
             log("onCharacteristicWrite: ${ch.uuid}, status=$status")
             if (state != State.QUERYING || ch.uuid != Protocol.CHARACTERISTIC) return@onGatt
-            check(status == BluetoothGatt.GATT_SUCCESS) { "Запрос версии отклонён: $status" }
+            check(status == BluetoothGatt.GATT_SUCCESS) { "Запрос отклонён: $status" }
             writeConfirmed = true
             log("TX подтверждён: ${SystemClock.elapsedRealtime() - sentAt} мс")
-            completeQuery()
+            if (reply != null) completeQuery()
+            else timeout(3_000) { responseTimeout() }
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
@@ -200,16 +210,77 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
 
     fun requestVersion() {
+        if (state == State.READY && !batch) send(Protocol.Query.VERSION)
+    }
+
+    /** Explicit foreground read-only snapshot or periodic polling. */
+    fun startTelemetry(continuous: Boolean) {
+        if (state != State.READY || batch) return
+        if (version != null && version?.supported != true) {
+            log("Версия протокола не проверена для телеметрии: $version")
+            return
+        }
+        queue.clear()
+        if (version == null) queue.addLast(Protocol.Query.VERSION)
+        queue.addAll(Protocol.telemetryQueries)
+        batch = true
+        live = continuous
+        listener.polling(true, live)
+        log(if (live) "Начато наблюдение (только чтение)" else "Чтение снимка телеметрии")
+        advanceBatch()
+    }
+
+    fun stopTelemetry(reason: String = "Чтение остановлено") {
+        handler.removeCallbacks(nextQuery)
+        queue.clear()
+        if (!batch) return
+        batch = false
+        live = false
+        log(reason)
+        listener.polling(false, false)
+    }
+
+    private fun advanceBatch() {
+        if (!batch || state != State.READY) return
+        if (queue.isEmpty() && live) {
+            queue.addAll(Protocol.telemetryQueries.filterNot { it in timedOut })
+        }
+        while (queue.isNotEmpty()) {
+            val query = queue.removeFirst()
+            if (query in timedOut) {
+                listener.unavailable(query, "Нет ответа; повтор после переподключения")
+                if (query == Protocol.Query.VERSION || query == Protocol.Query.DEVICE) {
+                    stopTelemetry("Нет обязательного ответа")
+                    return
+                }
+                continue
+            }
+            send(query)
+            return
+        }
+        stopTelemetry("Снимок завершён")
+    }
+
+    private fun scheduleNext() {
+        if (batch) handler.postDelayed(nextQuery, if (queue.isEmpty()) 1000 else 250)
+    }
+
+    private fun send(query: Protocol.Query) {
         if (state != State.READY) return
+        if (query in timedOut) {
+            log("Повтор запроса после переподключения: ${query.title}")
+            return
+        }
         try {
             val gatt = currentGatt ?: error("Нет соединения")
             val ch = characteristic ?: error("Нет характеристики")
-            val data = Protocol.versionRequest()
+            val data = Protocol.request(query)
+            pending = query
             writeConfirmed = false
             reply = null
             sentAt = SystemClock.elapsedRealtime()
             setState(State.QUERYING)
-            log("TX запрос версии: ${Protocol.hex(data)}")
+            log("TX ${query.title}: ${Protocol.hex(data)}")
             val started = if (Build.VERSION.SDK_INT >= 33) {
                 val result = gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
                 log("writeCharacteristic: $result")
@@ -220,27 +291,54 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 gatt.writeCharacteristic(ch)
             }
             check(started) { "Запись не запущена" }
-            timeout(10_000) { fail("Таймаут запроса версии (TX=$writeConfirmed, RX=${reply != null})") }
+            timeout(10_000) { fail("Таймаут подтверждения записи: ${query.title}") }
         } catch (e: Exception) { fail("Ошибка запроса: $e") }
     }
 
     private fun receive(gatt: BluetoothGatt, uuid: java.util.UUID, data: ByteArray) = onGatt(gatt) {
         log("RX $uuid: ${Protocol.hex(data)}")
-        if (uuid == Protocol.CHARACTERISTIC && state == State.QUERYING) {
-            Protocol.parseVersion(data)?.let {
-                reply = it
-                log("Версия PJCAN: $it; RX через ${SystemClock.elapsedRealtime() - sentAt} мс от отправки")
-                completeQuery()
-            }
+        val query = pending
+        if (uuid != Protocol.CHARACTERISTIC || state != State.QUERYING || query == null) return@onGatt
+        val decoded = Protocol.decode(query, data)
+        if (decoded == null) {
+            log("Пакет не соответствует запросу ${query.title}; ожидаем корректный ответ")
+            return@onGatt
         }
+        if (reply != null) return@onGatt
+        reply = decoded
+        log("${query.title}: $decoded; RX через ${SystemClock.elapsedRealtime() - sentAt} мс")
+        completeQuery()
     }
 
     private fun completeQuery() {
-        val version = reply ?: return
+        val reading = reply ?: return
+        val query = pending ?: return
         if (!writeConfirmed || state != State.QUERYING) return
         cancelTimer()
+        pending = null
+        reply = null
+        if (reading is Protocol.Reading.Version) version = reading
+        listener.reading(query, reading)
         setState(State.READY)
-        listener.version(version)
+        if (reading is Protocol.Reading.Version && !reading.supported) {
+            stopTelemetry("Неизвестная версия протокола; телеметрия не запрашивается")
+        } else if (reading is Protocol.Reading.Device && !reading.activated) {
+            stopTelemetry("Устройство не активировано; чтение остановлено")
+        } else scheduleNext()
+    }
+
+    private fun responseTimeout() {
+        val query = pending ?: return
+        // Confirmed GATT write but no valid app reply. Avoid another query of this ID until reconnect.
+        timedOut.add(query)
+        pending = null
+        reply = null
+        log("Нет корректного ответа: ${query.title}")
+        listener.unavailable(query, "Таймаут ответа")
+        setState(State.READY)
+        if (query == Protocol.Query.VERSION || query == Protocol.Query.DEVICE) {
+            stopTelemetry("Нет обязательного ответа")
+        } else scheduleNext()
     }
 
     private fun fail(reason: String) { log("ОШИБКА: $reason"); disconnect("Отключение после ошибки") }
@@ -248,6 +346,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
     fun disconnect(reason: String = "Отключение пользователем") {
         if (state == State.SCANNING) { stopScan(); return }
         cancelTimer()
+        stopTelemetry()
+        queue.clear()
+        timedOut.clear()
+        pending = null
+        version = null
         val g = currentGatt
         currentGatt = null
         characteristic = null

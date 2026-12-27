@@ -1,7 +1,7 @@
-# PJCAN CC4 — native Android diagnostic prototype (0.1.0)
+# PJCAN CC4 — native Android telemetry prototype (0.2.0)
 
-Independent diagnostic application for TEYES CC4 and PJCAN 4.2 (tested adapter firmware 4.1.8.1).
-Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no CAN commands, no firmware updates.
+Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0).
+Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no direct CAN commands, no firmware updates.
 
 ## Open/build
 
@@ -9,16 +9,21 @@ Open **android-cc4** in Android Studio (the folder containing settings.gradle.kt
 Install Android SDK Platform 35 if prompted and use JDK 17 for Gradle. Gradle wrapper 8.9, AGP 8.7.3, Kotlin 2.2.21.
 Windows: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug`.
 Output: `app/build/outputs/apk/debug/app-debug.apk` (debug signed).
+A debug APK built on a different runner may have a different signature: uninstall the older diagnostic APK if an update is rejected, then reinstall. Adapter firmware and settings are unaffected.
 
 ## Test on stationary vehicle
 
-Disconnect the adapter from the phone and nRF Connect. Install APK and allow nearby devices; for Android 6–11, allow location for BLE scanning (may require location services).
-Tap Find PJCAN, choose the discovered device, wait for the connected status, then press Request version. The sole application-level request is `00 00 00`; expected response on the known device is `00 04 00 04 01 08 01` = 4.1.8.1.
-Disconnect, then repeat. Verify that phone connection is released after disconnect.
-Copy the log for analysis. Test app foreground only, no automatic reconnection.
+1. Disconnect PJCAN from the phone and nRF Connect. Install APK and allow nearby devices; for Android 6–11, allow location for BLE scanning (may require location services).
+2. Tap **Найти PJCAN**, choose the discovered device, wait for the connected status.
+3. Tap **Запросить версию**. The expected response on the known device is `00 04 00 04 01 08 01` = 4.1.8.1.
+4. Tap **Считать данные** to fetch a single snapshot. Scroll the two-column board; each group shows last valid response time or unavailable status. Compare with the real vehicle.
+5. Tap **Наблюдение** to repeat the readings in the foreground. With the vehicle stationary, test climate settings and individual doors. Stop reading or disconnect when done. Opening another app releases BLE. The door mapping is displayed as reported by PJCAN, without correction.
+6. In **Журнал BLE**, copy the log if needed. No log or telemetry is transmitted over the Internet.
 
-Native sequence follows the observed nRF Connect success (LE connection, discover, request MTU 247, local notifications and CCCD 01 00, write-with-response for version). No readValue() or indication subscription. A pending operation times out and releases GATT; no retry is sent automatically.
+## Transport and protocol
 
-Protocol reference: https://github.com/PJ82RU/pjcan-app/tree/4.2 (see README and version model; characteristic UUID verified against the device).
+Native sequence follows the observed nRF Connect success (LE connection, discover, request MTU 247, local notifications and CCCD 01 00, write-with-response). No readValue() or indication subscription. Only known zero-payload queries (00, 03, 91, A1, B1, 71, 81, C1, D1) are sent. Before telemetry, check firmware family and device activation status. Only one application request is in flight, waiting for both a successful write callback and a valid response frame. Missing write acknowledgements close GATT, missing application responses mark the respective group unavailable until reconnect. Explicit foreground polling stops when the app is backgrounded; no reconnect is automatic.
 
-This version is a transport probe. Engine, fuel, doors, climate, configuration, clocks and other functions are future milestones, to be implemented using the published protocol and verified on hardware.
+Protocol reference: https://github.com/PJ82RU/pjcan-app/tree/4.2 (README and web models; characteristic UUID verified against the device).
+
+This version validates telemetry. The decoder handles the documented old and newer web model layouts for engine, movement and temperature; exact layouts and update rates need hardware validation. No settings, BC buttons, clock adjustment, or other command writes yet. The app is experimental, not a replacement for the vehicle's instruments or warning indicators.

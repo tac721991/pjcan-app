@@ -4,20 +4,99 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolTest {
-    @Test fun versionRequestIsReadOnly() {
-        assertArrayEquals(byteArrayOf(0, 0, 0), Protocol.versionRequest())
+    private fun frame(query: Protocol.Query, vararg payload: Int): ByteArray =
+        byteArrayOf(query.id.toByte(), payload.size.toByte(), 0) + payload.map { it.toByte() }.toByteArray()
+
+    @Test fun allRequestsAreAllowlistedAndEmpty() {
+        assertEquals(listOf(0x00, 0x03, 0x91, 0xa1, 0xb1, 0x71, 0x81, 0xc1, 0xd1),
+            Protocol.Query.entries.map { it.id })
+        for (q in Protocol.Query.entries) assertArrayEquals(byteArrayOf(q.id.toByte(), 0, 0), Protocol.request(q))
+        assertEquals(8, Protocol.telemetryQueries.size)
     }
     @Test fun decodesObservedCc4Packet() {
         assertEquals("4.1.8.1", Protocol.parseVersion(byteArrayOf(0, 4, 0, 4, 1, 8, 1)))
+        assertTrue((Protocol.decode(Protocol.Query.VERSION, frame(Protocol.Query.VERSION, 4, 1, 8, 1)) as Protocol.Reading.Version).supported)
+        assertFalse(Protocol.Reading.Version(4, 3, 0, 0).supported)
     }
     @Test fun rejectsMalformedPackets() {
         assertNull(Protocol.parseVersion(byteArrayOf(0, 4, 0)))
         assertNull(Protocol.parseVersion(byteArrayOf(1, 4, 0, 4, 1, 8, 1)))
         assertNull(Protocol.parseVersion(byteArrayOf(0, 3, 0, 4, 1, 8, 1)))
         assertNull(Protocol.parseVersion(byteArrayOf(0, 4, 1, 4, 1, 8, 1)))
+        for (q in Protocol.telemetryQueries) {
+            assertNull(Protocol.decode(q, frame(q)))
+            assertNull(Protocol.decode(q, frame(Protocol.Query.VERSION, 4, 1, 8, 1)))
+        }
     }
     @Test fun unsignedComponentsAndHex() {
         assertEquals("255.128.0.1", Protocol.parseVersion(byteArrayOf(0, 4, 0, -1, -128, 0, 1)))
         assertEquals("00 FF 80", Protocol.hex(byteArrayOf(0, -1, -128)))
+    }
+    @Test fun adapterDevice() {
+        val q = Protocol.Query.DEVICE
+        val d = Protocol.decode(q, frame(q, 0x15, 4, 2, 0, 0, 1, 0x42, 0x05, 0x80, 0x51, 0x01, 0)) as Protocol.Reading.Device
+        assertTrue(d.activated)
+        assertTrue(d.reverseOutput)
+        assertTrue(d.ampOutput)
+        assertEquals("4.2.0.0", d.hardware)
+        assertEquals(13.46, d.voltage, 0.0001)
+        assertEquals(86400L, d.uptimeSeconds)
+    }
+    @Test fun engineLayouts() {
+        val q = Protocol.Query.ENGINE
+        val prefix = intArrayOf(1, -10, 0x20, 0x03, 120, 0, 0, 0, 0x34, 0x12, 0, 0, 0x10, 0x27, 0xd2, 0x04)
+        val stats = intArrayOf(2, 0, 3, 4, 5, 0x78, 0x56, 0x34, 0x12)
+        val old = Protocol.decode(q, frame(q, *(prefix + stats))) as Protocol.Reading.Engine
+        assertTrue(old.running)
+        assertEquals(-10, old.coolant)
+        assertEquals(800, old.rpm)
+        assertEquals(120L, old.tripSeconds)
+        assertEquals(0x1234L, old.tripRevolutions)
+        assertEquals(10.0, old.load, 0.001)
+        assertEquals(12.34, old.throttle, 0.001)
+        assertEquals(183845L, old.totalSeconds)
+        assertEquals(0x12345678L, old.totalThousandsRpm)
+        assertNull(old.oilPercent)
+        val extra = intArrayOf(0,0,0,0,0,0,0,0,0x10,0x27,87)
+        val modern = Protocol.decode(q, frame(q, *(prefix + extra + stats))) as Protocol.Reading.Engine
+        assertEquals(old.totalSeconds, modern.totalSeconds)
+        assertEquals(87, modern.oilPercent!!)
+        assertEquals(10000, modern.oilDistance!!)
+    }
+    @Test fun fuelAndMovement() {
+        val f = Protocol.Query.FUEL
+        val fuel = Protocol.decode(f, frame(f, 0x7b, 0, 0x56, 0)) as Protocol.Reading.Fuel
+        assertEquals(12.3, fuel.current, 0.001)
+        assertEquals(8.6, fuel.average, 0.001)
+        val m = Protocol.Query.MOVEMENT
+        val current = Protocol.decode(m, frame(m, 0x28, 0x23, 0, 0, 42, 0x50, 0xc3, 0, 0)) as Protocol.Reading.Movement
+        val old = Protocol.decode(m, frame(m, 0x28, 0x23, 0, 0, 42, 0, 0x50, 0xc3, 0, 0))
+        assertEquals(current, old)
+        assertEquals(90.0, current.speed, 0.001)
+        assertEquals(42, current.average)
+        assertEquals(500.0, current.range, 0.001)
+    }
+    @Test fun climateDoorsSensorsTemperature() {
+        val c = Protocol.Query.CLIMATE
+        val climate = Protocol.decode(c, frame(c, 0x77, 0x11, 5, 0xe6, 0)) as Protocol.Reading.Climate
+        assertTrue(climate.on && climate.auto && climate.ac && climate.feet && climate.body && climate.windshield)
+        assertTrue(climate.inside && climate.celsius)
+        assertFalse(climate.eco || climate.outside)
+        assertEquals(5, climate.fan)
+        assertEquals(23.0, climate.temperature!!, 0.001)
+        val d = Protocol.Query.DOORS
+        for (i in 0..5) {
+            val r = Protocol.decode(d, frame(d, 1 shl i)) as Protocol.Reading.Doors
+            assertEquals(listOf(i == 0, i == 1, i == 2, i == 3, i == 4, i == 5),
+                listOf(r.frontLeft, r.frontRight, r.rearLeft, r.rearRight, r.trunk, r.bonnet))
+        }
+        val s = Protocol.Query.SENSORS
+        val signals = Protocol.decode(s, frame(s, 0xa5)) as Protocol.Reading.Sensors
+        assertTrue(signals.acc && signals.reverse && signals.left && signals.highBeam)
+        assertFalse(signals.handbrake || signals.driverBelt || signals.passengerBelt || signals.right)
+        val t = Protocol.Query.TEMPERATURE
+        assertEquals(Protocol.Reading.Temperature(21.0, -5.0), Protocol.decode(t, frame(t, 3, 21, -5)))
+        assertEquals(Protocol.Reading.Temperature(null, -5.0), Protocol.decode(t, frame(t, 0, 0, 0xce, 0xff)))
+        assertEquals(Protocol.Reading.Temperature(null, null), Protocol.decode(t, frame(t, 0, 21, -5)))
     }
 }
