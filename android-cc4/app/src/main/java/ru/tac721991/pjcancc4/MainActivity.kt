@@ -215,10 +215,11 @@ class MainActivity : Activity(), BleClient.Listener {
         window.navigationBarColor = bg
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background=MazdaAtmosphere()
+            setBackgroundColor(bg)
             setPadding(dp(3), dp(1), dp(5), dp(3))
         }
         val rail=column().apply{
+            setBackgroundColor(bg)
             setPadding(dp(2),0,dp(2),dp(2))
         }
         status=text("●",15f,AutomotiveColors.red).apply{
@@ -250,7 +251,7 @@ class MainActivity : Activity(), BleClient.Listener {
         versionText = fit(text("v0.6.1",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
-        val body = FrameLayout(this)
+        val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
         climateView = ClimateArtView(this, visual)
         body.addView(climateView, FrameLayout.LayoutParams(-1, -1))
         vehicleView = VehicleArtView(this, visual)

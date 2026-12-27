@@ -4,7 +4,7 @@ import android.graphics.*
 import android.graphics.drawable.Drawable
 
 /**
- * One uninterrupted graphite/studio-light backdrop across the actual activity window.
+ * One uninterrupted graphite/studio-light backdrop across the entire content viewport to the right of the navigation rail.
  * Static, bounded gradients: the car and cabin artwork blend into it; diagnostic
  * cards retain contrast without importing the car image or repeating it per page.
  */
