@@ -12,7 +12,7 @@ internal object AutomotiveColors {
     val bg = Color.rgb(7, 12, 15)
     val panel = Color.rgb(12, 19, 23)
     val surface = Color.rgb(19, 32, 38)
-    val edge = Color.rgb(42, 63, 69)
+    val edge = Color.rgb(32, 49, 55)
     val muted = Color.rgb(169, 182, 188)
     val bright = Color.rgb(239, 244, 246)
     val cyan = Color.rgb(99, 221, 237)
@@ -86,7 +86,7 @@ internal abstract class AutomotiveView(context: Context, protected val model: Vi
         p.reset(); p.isAntiAlias = true; p.color = color; c.drawCircle(x,y,r,p)
     }
     protected fun title(c: Canvas, value: String, x: Float = 20f, y: Float = 34f) {
-        text(c,value,x,y,23f,bright,true); box(c,x,y+9,48f,3f,red,1.5f)
+        text(c,value,x,y,23f,bright,true); fade(c,x,y+9,80f,2f,red,Color.TRANSPARENT)
     }
     protected fun decimal(v: Double?, digits: Int = 1): String =
         v?.let { String.format(Locale.ROOT, "%.${digits}f", it) } ?: "—"
@@ -189,25 +189,32 @@ internal class ClimateArtView(context:Context, model:VisualTelemetry) : Automoti
                 screenX,screenY+9f,12f,bright,true,screenRadius*2,Paint.Align.CENTER)
         }
         if(fan>0 && cl!=null) {
-            val phase=(SystemClock.elapsedRealtime()%2400L).toFloat()/2400f
+            val elapsed=SystemClock.elapsedRealtime()/1000.0
             fun flow(a:Float,b:Float, dx:Float,dy:Float, bend:Float, spread:Float) {
                 val sx=x(a); val sy=y(b); val ex=x(dx); val ey=y(dy)
                 // Continuous curved ribbons, tapering and fading into the cabin, no dashed outlines.
-                val ribbon=Path().apply {
-                    moveTo(sx-4f,sy)
-                    cubicTo(sx+bend-6f,sy+(ey-sy)*.35f,ex-spread,ey-(ey-sy)*.28f,ex-spread,ey)
-                    lineTo(ex+spread,ey)
-                    cubicTo(ex+spread,ey-(ey-sy)*.28f,sx+bend+6f,sy+(ey-sy)*.35f,sx+4f,sy)
-                    close()
+                val sway=kotlin.math.sin(elapsed*(1.2+fan*.13)+a*10).toFloat()*3f
+                val spreadLive=spread*(.75f+fan*.065f)
+                // Three overlapping translucent plumes create a luminous soft-edged stream.
+                for(layer in 0..3) {
+                    val width=spreadLive*(1.23f-layer*.24f)
+                    val ribbon=Path().apply {
+                        moveTo(sx-5f+layer*.7f,sy)
+                        cubicTo(sx+bend-9f,sy+(ey-sy)*.33f,ex-width+sway,ey-(ey-sy)*.30f,ex-width+sway,ey)
+                        quadTo(ex+sway,ey+(ey-sy)*.025f,ex+width+sway,ey)
+                        cubicTo(ex+width+sway,ey-(ey-sy)*.30f,sx+bend+9f,sy+(ey-sy)*.33f,sx+5f-layer*.7f,sy)
+                        close()
+                    }
+                    p.reset();p.isAntiAlias=true
+                    p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.argb(39+fan*5+layer*10,51,220,255),
+                        Color.argb(15+fan*3+layer*5,15,181,233),Color.argb(8+fan*2,12,113,166),Color.TRANSPARENT),
+                        floatArrayOf(0f,.36f,.69f,1f),Shader.TileMode.CLAMP)
+                    c.drawPath(ribbon,p);p.shader=null
                 }
-                p.reset();p.isAntiAlias=true
-                p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.argb(150+fan*9,38,211,255),
-                    Color.argb(39+fan*8,17,163,210),Color.TRANSPARENT),floatArrayOf(0f,.53f,1f),Shader.TileMode.CLAMP)
-                c.drawPath(ribbon,p);p.shader=null
                 for(i in -2..2) {
                     val path=Path().apply {
                         moveTo(sx+i*1.6f,sy)
-                        cubicTo(sx+bend+i*3f,sy+(ey-sy)*.33f,ex+i*spread*.38f,ey-(ey-sy)*.32f,ex+i*spread*.46f,ey)
+                        cubicTo(sx+bend+i*3f,sy+(ey-sy)*.33f,ex+i*spreadLive*.38f+sway,ey-(ey-sy)*.32f,ex+i*spreadLive*.46f+sway,ey)
                     }
                     p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
                     p.strokeWidth=2f+fan*.16f
@@ -216,11 +223,11 @@ internal class ClimateArtView(context:Context, model:VisualTelemetry) : Automoti
                     c.drawPath(path,p)
                     p.shader=null
                     val measure=PathMeasure(path,false)
-                    val t=(phase*(.65f+fan*.12f)+i*.09f+1f)%1f
+                    val t=((elapsed*(.28+fan*.11)+i*.15+1.0)%1.0).toFloat()
                     val segment=Path()
                     val len=measure.length
                     measure.getSegment(t*len,min(len,(t+.16f)*len),segment,true)
-                    p.color=Color.argb(((1-t)*36+8).toInt(),103,227,255); p.strokeWidth=3f
+                    p.color=Color.argb(((1-t)*53+6).toInt(),150,243,255); p.strokeWidth=3f
                     c.drawPath(segment,p)
                 }
             }
@@ -245,11 +252,23 @@ internal class ClimateArtView(context:Context, model:VisualTelemetry) : Automoti
         c.restore()
         fade(c,220f,0f,85f,368f,bg,Color.TRANSPARENT)
         box(c,0f,0f,220f,368f,bg)
+        val sweep=Path().apply {
+            moveTo(0f,70f); cubicTo(5f,23f,49f,0f,112f,0f)
+        }
+        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
+        p.shader=LinearGradient(0f,70f,112f,0f,intArrayOf(Color.TRANSPARENT,Color.rgb(222,48,55),Color.TRANSPARENT),
+            floatArrayOf(0f,.53f,1f),Shader.TileMode.CLAMP)
+        p.strokeWidth=2f;c.drawPath(sweep,p);p.shader=null
         title(c,"КЛИМАТ",18f,32f)
         text(c,"Уставка климата",18f,83f,17f,muted)
         val unit=when { cl?.celsius==true -> "°C"; cl?.fahrenheit==true -> "°F"; else -> "°" }
         text(c,if(model.setpoint!=null) decimal(model.setpoint)+unit else "—",17f,147f,54f,bright,true,194f)
-        fade(c,18f,169f,184f,3f,red,Color.TRANSPARENT)
+        val accentCurve=Path().apply {
+            moveTo(18f,177f);cubicTo(78f,161f,146f,180f,202f,156f)
+        }
+        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
+        p.shader=LinearGradient(18f,177f,202f,156f,intArrayOf(Color.TRANSPARENT,red,Color.TRANSPARENT),floatArrayOf(0f,.55f,1f),Shader.TileMode.CLAMP)
+        p.strokeWidth=2.4f;c.drawPath(accentCurve,p);p.shader=null
         text(c,"Вентилятор",18f,212f,17f,muted)
         val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
         text(c,level?.let{"$it / 7"}?:if(cl?.on==false)"Выкл." else "—",18f,255f,38f,bright,true,190f)
@@ -260,20 +279,65 @@ internal class ClimateArtView(context:Context, model:VisualTelemetry) : Automoti
         card(c,0f,376f,1000f,64f)
         val modes=if(cl?.on==true) listOfNotNull("Лицо".takeIf{cl.body},"Ноги".takeIf{cl.feet},"Стекло".takeIf{cl.windshield}).joinToString(" + ") else ""
         val source=if(cl?.on==true) listOfNotNull("Салон".takeIf{cl.inside},"Улица".takeIf{cl.outside}).joinToString(" + ") else ""
-        val items=listOf(
-            Triple("Состояние",if(cl==null)"—" else if(cl.on)"Вкл." else "Выкл.",cl?.on),
-            Triple("AUTO",flag(cl?.takeIf{it.on}?.auto),cl?.takeIf{it.on}?.auto),
-            Triple("A/C",flag(cl?.takeIf{it.on}?.ac),cl?.takeIf{it.on}?.ac),
-            Triple("Поток",modes.ifEmpty{"—"},modes.isNotEmpty()),
-            Triple("Забор воздуха",source.ifEmpty{"—"},source.isNotEmpty()),
-            Triple("Обогрев стекла",flag(cl?.rearDefrost),cl?.rearDefrost))
-        val widths=floatArrayOf(140f,105f,105f,258f,214f,178f)
+        val activeClimate=cl?.takeIf{it.on}
+        val widths=floatArrayOf(106f,135f,135f,250f,208f,166f)
+        val flags=listOf(cl?.on,activeClimate?.auto,activeClimate?.ac,
+            activeClimate?.let{it.body||it.feet||it.windshield},activeClimate?.let{it.inside||it.outside},cl?.rearDefrost)
         var at=0f
-        items.forEachIndexed { index, item ->
-            val w=widths[index]
-            text(c,item.first,at+10f,397f,14f,muted,maxWidth=w-20)
-            text(c,item.second,at+10f,424f,21f,activeColor(item.third),true,w-20)
-            if(index<items.lastIndex)line(c,at+w,390f,at+w,427f)
+        for(i in widths.indices) {
+            val w=widths[i];val color=activeColor(flags[i])
+            val cx=at+if(i==0)w/2 else 25f
+            val cy=408f
+            c.save();c.translate(cx,cy)
+            fun stroke(path:Path, size:Float=2.2f) {
+                p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=size
+                p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND;c.drawPath(path,p)
+            }
+            when(i) {
+                0 -> {
+                    p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=2.7f;p.strokeCap=Paint.Cap.ROUND
+                    c.drawArc(RectF(-13f,-13f,13f,13f),-53f,286f,false,p)
+                    line(c,0f,-17f,0f,-4f,color,2.7f)
+                }
+                1 -> {
+                    p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=2f
+                    c.drawArc(RectF(-13f,-13f,13f,13f),30f,295f,false,p)
+                    stroke(Path().apply{moveTo(-7f,-13f);lineTo(0f,-13f);lineTo(0f,-6f)})
+                }
+                2 -> {
+                    for(j in 0..5) {
+                        c.save();c.rotate(j*60f)
+                        line(c,0f,0f,0f,-15f,color,2f)
+                        line(c,-4f,-9f,0f,-5f,color,1.8f);line(c,4f,-9f,0f,-5f,color,1.8f)
+                        c.restore()
+                    }
+                }
+                3 -> {
+                    circle(c,-3f,-11f,4f,color)
+                    stroke(Path().apply{moveTo(-6f,-5f);lineTo(-1f,6f);lineTo(10f,6f);lineTo(15f,16f)
+                        moveTo(-14f,-1f);lineTo(-10f,12f);lineTo(5f,12f)})
+                    if(activeClimate?.body==true){line(c,-16f,-11f,-8f,-11f,cyan,2f)}
+                    if(activeClimate?.feet==true){line(c,4f,17f,18f,17f,cyan,2f)}
+                    if(activeClimate?.windshield==true){line(c,5f,-13f,15f,-21f,cyan,2f)}
+                }
+                4 -> {
+                    stroke(Path().apply{moveTo(-17f,9f);lineTo(-17f,1f);lineTo(-9f,-4f);lineTo(-4f,-11f)
+                        lineTo(7f,-11f);lineTo(13f,-4f);lineTo(18f,1f);lineTo(18f,9f);close()})
+                    stroke(Path().apply{moveTo(-10f,2f);quadTo(0f,-5f,10f,2f);lineTo(7f,-3f);moveTo(10f,2f);lineTo(5f,5f)})
+                }
+                5 -> {
+                    stroke(Path().apply{moveTo(-16f,-12f);lineTo(16f,-12f);lineTo(14f,12f);lineTo(-14f,12f);close()})
+                    for(j in -1..1) stroke(Path().apply{
+                        val xx=j*7f;moveTo(xx,9f);quadTo(xx-3f,5f,xx,1f);quadTo(xx+3f,-3f,xx,-9f)
+                        moveTo(xx-3f,-6f);lineTo(xx,-9f);lineTo(xx+3f,-6f)
+                    },1.5f)
+                }
+            }
+            c.restore()
+            val label=when(i){0->"";1->"AUTO";2->"A/C";3->modes.ifEmpty{"—"};4->source.ifEmpty{"—"};else->"Стекло"}
+            if(label.isNotEmpty()) text(c,label,at+48f,414f,20f,color,true,w-54f)
+            if(flags[i]==null) circle(c,at+w-9f,388f,2f,muted)
+            if(i<widths.lastIndex)line(c,at+w,389f,at+w,427f)
             at+=w
         }
     }
@@ -282,7 +346,7 @@ internal class ClimateArtView(context:Context, model:VisualTelemetry) : Automoti
 internal class VehicleArtView(context:Context, model:VisualTelemetry) : AutomotiveView(context,model) {
     private val car=asset("mazda_states.jpg")
     private val top=asset("mazda_top.png")
-    init { contentDescription = "Автомобиль: индикация открытых дверей, багажника, капота и сигналов" }
+    init { contentDescription = "Автомобиль: индикация открытых дверей, багажника и сигналов" }
     override fun drawPage(c:Canvas) {
         val doors=model.doors; val sensors=model.sensors
         val frame=RectF(0f,0f,641f,360f)
@@ -307,18 +371,13 @@ internal class VehicleArtView(context:Context, model:VisualTelemetry) : Automoti
         }
 
         line(c,652f,15f,652f,425f)
-        text(c,"Состояние кузова",669f,31f,18f,bright,true)
-        drawSchematic(c,doors,668f,47f)
-        val list=model.opened
-        val labels=listOf("Передняя левая","Передняя правая","Задняя левая","Задняя правая","Багажник","Капот")
-        labels.forEachIndexed { i,name ->
-            val flag=list?.get(i)?.second
-            val y=64f+i*29f
-            circle(c,814f,y-5f,4f,when(flag){true->amber;false->cyan;null->edge})
-            text(c,name,824f,y,14f,if(flag==true)amber else muted,maxWidth=122f)
-            text(c,when(flag){true->"Откр.";false->"Закр.";null->"—"},990f,y,15f,
-                when(flag){true->amber;false->bright;null->muted},true,45f,Paint.Align.RIGHT)
-        }
+        // A larger, unlabelled top view; all four doors and the tailgate are independent.
+        p.reset();p.isAntiAlias=true
+        p.shader=RadialGradient(828f,119f,125f,intArrayOf(Color.argb(65,31,103,118),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+        c.drawRect(665f,0f,990f,238f,p);p.shader=null
+        c.save(); c.translate(743f,1f); c.scale(1.25f,1.25f)
+        drawSchematic(c,doors,0f,0f)
+        c.restore()
         line(c,669f,238f,990f,238f)
         fun status(label:String,value:String,y:Float){
             text(c,label,669f,y,17f,muted,maxWidth=180f)
@@ -361,9 +420,9 @@ internal class VehicleArtView(context:Context, model:VisualTelemetry) : Automoti
         }
         openDoor(true,true,d?.frontLeft);openDoor(false,true,d?.frontRight)
         openDoor(true,false,d?.rearLeft);openDoor(false,false,d?.rearRight)
-        fun hatch(open:Boolean?,front:Boolean) {
+        fun hatch(open:Boolean?) {
             if(open!=true)return
-            val yy=if(front)13f else 160f
+            val yy=160f
             val path=Path().apply {
                 moveTo(44f,yy+7);quadTo(68f,yy-3,92f,yy+7)
                 lineTo(95f,yy+23f);quadTo(68f,yy+30f,41f,yy+23f);close()
@@ -371,7 +430,7 @@ internal class VehicleArtView(context:Context, model:VisualTelemetry) : Automoti
             p.reset();p.isAntiAlias=true;p.color=Color.argb(86,255,183,81);c.drawPath(path,p)
             p.color=amber;p.style=Paint.Style.STROKE;p.strokeWidth=2f;c.drawPath(path,p)
         }
-        hatch(d?.bonnet,true);hatch(d?.trunk,false)
+        hatch(d?.trunk)
         c.restore()
     }
 }

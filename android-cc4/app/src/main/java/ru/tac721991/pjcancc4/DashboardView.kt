@@ -176,7 +176,7 @@ internal class DashboardView(context: Context) : LinearLayout(context) {
             }
             is Protocol.Reading.Doors -> {
                 val opened = listOf("ПЛ" to value.frontLeft, "ПП" to value.frontRight,
-                    "ЗЛ" to value.rearLeft, "ЗП" to value.rearRight, "багажник" to value.trunk, "капот" to value.bonnet)
+                    "ЗЛ" to value.rearLeft, "ЗП" to value.rearRight, "багажник" to value.trunk)
                     .filter { it.second }.map { it.first }
                 put("doors", if (opened.isEmpty()) "Закрыты" else opened.joinToString(", "), if (opened.isEmpty()) aqua else warn)
             }

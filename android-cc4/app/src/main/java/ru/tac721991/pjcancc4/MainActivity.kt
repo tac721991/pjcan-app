@@ -194,6 +194,14 @@ class MainActivity : Activity(), BleClient.Listener {
             background = darkCard(12)
             setPadding(dp(4), dp(5), dp(4), dp(5))
         }
+        status = text("●", 18f, AutomotiveColors.red).apply {
+            gravity=Gravity.CENTER
+            contentDescription="Отключено"
+            setOnClickListener {
+                Toast.makeText(this@MainActivity, "${connectionStatus.text} · ${modeText.text}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        rail.addView(status,LinearLayout.LayoutParams(-1,dp(23)))
         val labels = listOf(0 to "Обзор", 5 to "Климат", 6 to "Авто", 1 to "Данные",
             2 to "БК / часы", 3 to "Связь", 4 to "Журнал")
         labels.forEach { (index, label) ->
@@ -209,16 +217,9 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         root.addView(rail, LinearLayout.LayoutParams(dp(96), -1).apply { marginEnd = dp(6) })
         val content = column()
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 14f).apply { setTypeface(typeface, Typeface.BOLD) }
-        head.addView(fit(brand,10,14), LinearLayout.LayoutParams(0, -1, 1f))
-        status = text("Отключено", 12f, muted)
-        versionText = text("v0.5.1", 10f, muted)
-        head.addView(status)
-        head.addView(versionText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
-        content.addView(head, LinearLayout.LayoutParams(-1, dp(25)))
-        modeText = text("Данные ещё не получены", 12f, muted).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        content.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) })
+        // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
+        versionText = fit(text("v0.5.1",12f,muted),10,12,2)
+        modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this)
         dashboard = OverviewArtView(this, visual)
@@ -344,6 +345,7 @@ class MainActivity : Activity(), BleClient.Listener {
         middle.addAction(forgetButton)
 
         val right = panelColumn("Телеметрия")
+        right.addView(versionText,LinearLayout.LayoutParams(-1,dp(25)))
         queryButton = action("Запросить версию") {
             autoReadPending = false
             uiHandler.removeCallbacks(initialRead)
@@ -354,6 +356,7 @@ class MainActivity : Activity(), BleClient.Listener {
             if (active) client.stopTelemetry() else startRead(true, true)
         }
         for (button in listOf(queryButton, snapshotButton, liveButton)) right.addAction(button)
+        right.addView(modeText,LinearLayout.LayoutParams(-1,dp(49)).apply { topMargin=dp(6) })
         right.addView(fit(text("Чтение запускается при соединении. В фоне BLE освобождается.", 12f, muted), 10, 12, 3),
             LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
         listOf(left, middle, right).forEachIndexed { index, view ->
@@ -562,7 +565,7 @@ class MainActivity : Activity(), BleClient.Listener {
             b.background = if(selected) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.rgb(18,67,75),Color.rgb(10,28,33))).apply {
                 cornerRadius=dp(9).toFloat()
-                setStroke(dp(1),accent)
+                setStroke(dp(1),Color.rgb(52,121,130))
             } else rounded(Color.TRANSPARENT,9)
             b.stateListAnimator=null
             b.setTextColor(tone)
@@ -677,9 +680,10 @@ class MainActivity : Activity(), BleClient.Listener {
             BleClient.State.STREAMING -> "Подключено • онлайн"
             BleClient.State.STREAM_STOP -> "Остановка потока…"
         }
-        val connected = state == BleClient.State.READY || state == BleClient.State.QUERYING || state == BleClient.State.STREAMING
-        if (status.text.toString() != message) status.text = message
-        status.setTextColor(if (connected) accent else muted)
+        val connected = state == BleClient.State.READY || state == BleClient.State.QUERYING ||
+            state == BleClient.State.STREAM_START || state == BleClient.State.STREAMING || state == BleClient.State.STREAM_STOP
+        status.contentDescription=message
+        status.setTextColor(if (connected) Color.rgb(70,224,122) else AutomotiveColors.red)
         if (::connectionStatus.isInitialized && connectionStatus.text.toString() != message) connectionStatus.text = message
         if (active && live) {
             val mode = when (state) {
@@ -786,14 +790,14 @@ class MainActivity : Activity(), BleClient.Listener {
             is Protocol.Reading.Doors -> listOf(
                 "Передняя левая" to reading.frontLeft, "Передняя правая" to reading.frontRight,
                 "Задняя левая" to reading.rearLeft, "Задняя правая" to reading.rearRight,
-                "Багажник" to reading.trunk, "Капот" to reading.bonnet
+                "Багажник" to reading.trunk
             ).joinToString("\n") { (name, opened) -> "$name   ${if (opened) "ОТКРЫТО" else "закрыто"}" }
             is Protocol.Reading.Sensors -> "ACC   ${flag(reading.acc)}\nРучник   ${flag(reading.handbrake)}\nРеверс   ${flag(reading.reverse)}\nРемни (сигнал)   ${flag(reading.driverBelt)} / ${flag(reading.passengerBelt)}\nПовороты   ${flag(reading.left)} / ${flag(reading.right)}\nДальний свет   ${flag(reading.highBeam)}"
             is Protocol.Reading.Temperature -> "Салон (датчик)   ${reading.inside?.let { "${number(it)} °C" } ?: "нет данных"}\nУлица   ${reading.outside?.let { "${number(it)} °C" } ?: "—"}"
             is Protocol.Reading.Version -> ""
         }
         val warning = reading is Protocol.Reading.Doors && (reading.frontLeft || reading.frontRight ||
-            reading.rearLeft || reading.rearRight || reading.trunk || reading.bonnet)
+            reading.rearLeft || reading.rearRight || reading.trunk)
         fullReadings[query] = display
         if (detailQuery == query) detailDialog?.setMessage(display)
         val summary = when (reading) {

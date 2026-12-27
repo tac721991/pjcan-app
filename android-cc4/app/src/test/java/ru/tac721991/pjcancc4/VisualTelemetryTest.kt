@@ -39,10 +39,10 @@ class VisualTelemetryTest {
     @Test fun eachDoorIsIndependentAndUnknownClears() {
         val state=VisualTelemetry()
         state.reading(Protocol.Query.DOORS, Protocol.Reading.Doors(true,false,false,true,true,false))
-        assertEquals(listOf(true,false,false,true,true,false),state.opened!!.map{it.second})
+        assertEquals(listOf(true,false,false,true,true),state.opened!!.map{it.second})
         state.unavailable(Protocol.Query.DOORS)
         assertNull(state.opened)
-        state.reading(Protocol.Query.DOORS, Protocol.Reading.Doors(false,false,false,false,false,false))
+        state.reading(Protocol.Query.DOORS, Protocol.Reading.Doors(false,false,false,false,false,true))
         assertTrue(state.opened!!.none{it.second})
         state.clear(); assertNull(state.opened); assertFalse(state.live)
     }

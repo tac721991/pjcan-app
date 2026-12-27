@@ -24,6 +24,6 @@ internal class VisualTelemetry {
     val opened: List<Pair<String, Boolean>>? get() = doors?.let {
         listOf("Передняя левая" to it.frontLeft, "Передняя правая" to it.frontRight,
             "Задняя левая" to it.rearLeft, "Задняя правая" to it.rearRight,
-            "Багажник" to it.trunk, "Капот" to it.bonnet)
+            "Багажник" to it.trunk)
     }
 }
