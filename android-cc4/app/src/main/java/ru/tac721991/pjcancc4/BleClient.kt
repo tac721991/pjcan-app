@@ -26,7 +26,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String)
         fun onboardResult(message: String)
         fun lightScanStatus(message:String, active:Boolean)
-        fun lightScanFrames(label:String, frames:List<Protocol.CanFrame>)
+        fun lightScanStarted(label:String, startedAt:Long)
+        fun lightScanFrames(label:String, frames:List<Protocol.CanFrame>, arrivedAt:Long)
     }
 
     enum class State { IDLE, SCANNING, AUTO_SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP, CAN_SCAN }
@@ -81,15 +82,17 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private var lightCancel=false
     private var lightClose:String?=null
     private var lightCount=0
+    private var lightDuration=4000L
     private val lightPoll=Runnable { nextLightPoll() }
 
     /** Only while stationary, with fresh verified telemetry. No CAN transmissions. */
-    fun captureLight(label:String) {
+    fun captureLight(label:String, continuous:Boolean=false) {
         if(lightLabel!=null || !streamEligible() || lastSensors?.handbrake!=true || onboardExchange!=null){
             listener.lightScanStatus("Нужны онлайн, ACC, скорость 0, ручник и свободный обмен БК (PJCAN 4.1.8.1).",false)
             return
         }
         lightLabel=label;lightCancel=false;lightClose=null;lightCount=0
+        lightDuration=if(continuous)60000L else 4000L
         listener.lightScanStatus("Пауза телеметрии: $label",true)
         stopTelemetry("Пауза для пассивного CAN-сканирования")
     }
@@ -111,8 +114,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
     private fun startLightScanner(){
         if(lightCancel){finishLightScan("Отменено");return}
-        lightDeadline=SystemClock.elapsedRealtime()+4000
-        listener.lightScanStatus("Пассивная запись: ${lightLabel} (до 5 с)",true)
+        listener.lightScanStatus("Запуск пассивного сканера…",true)
         sendLight(LightStage.START,Protocol.scannerAction(true))
     }
     private fun sendLight(stage:LightStage,bytes:ByteArray){
@@ -120,7 +122,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         lightStage=stage;lightWriteAck=false;lightReply=false
         try{
             streamWrite(bytes,"CAN scanner")
-            timeout(1800){closeNow("CAN: нет полного ответа/подтверждения. Автоотключение сканера через 5 с.")}
+            timeout(1800){closeNow("CAN: нет полного ответа/подтверждения. Сканер выключится после 5 с бездействия.")}
         }catch(e:Exception){closeNow("CAN: ошибка обмена: ${e.message}")}
     }
     private fun lightWritten(status:Int){
@@ -133,14 +135,14 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if(lightStage==LightStage.START || lightStage==LightStage.STOP)lightReply=true
         completeLight()
     }
-    private fun lightReceived(bytes:ByteArray){
+    private fun lightReceived(bytes:ByteArray,arrivedAt:Long){
         if(lightReply)return
         when(lightStage){
             LightStage.START,LightStage.STOP->if(!Protocol.isScannerAck(bytes))return
             LightStage.POLL->{
                 val frames=Protocol.decodeScanner(bytes)?:return
                 lightCount+=frames.size
-                listener.lightScanFrames(lightLabel.orEmpty(),frames)
+                listener.lightScanFrames(lightLabel.orEmpty(),frames,arrivedAt)
             }
             else->return
         }
@@ -149,11 +151,15 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private fun completeLight(){
         if(!lightWriteAck || !lightReply)return
         cancelTimer()
-        val finished=lightStage==LightStage.STOP
+        val stage=lightStage
         lightStage=null
-        if(finished){finishLightScan("Готово: $lightCount кадров • обычная телеметрия возобновляется");return}
+        if(stage==LightStage.START){
+            lightDeadline=SystemClock.elapsedRealtime()+lightDuration
+            listener.lightScanStarted(lightLabel.orEmpty(),SystemClock.elapsedRealtime())
+        }
+        if(stage==LightStage.STOP){finishLightScan("Готово: $lightCount кадров • обычная телеметрия возобновляется");return}
         if(lightCancel || SystemClock.elapsedRealtime()>=lightDeadline)nextLightPoll()
-        else handler.postDelayed(lightPoll,350)
+        else handler.postDelayed(lightPoll,if(lightDuration>4000L)75L else 350L)
     }
     private fun nextLightPoll(){
         if(state!=State.CAN_SCAN || lightStage!=null)return
@@ -765,7 +771,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         onGatt(gatt) {
         if (uuid == Protocol.CHARACTERISTIC && data.isNotEmpty()) {
             val id = data[0].toInt() and 0xff
-            if(state==State.CAN_SCAN){lightReceived(data);return@onGatt}
+            if(state==State.CAN_SCAN){lightReceived(data,arrivedAt);return@onGatt}
             if(id==Protocol.SCANNER_VALUE_ID || id==Protocol.SCANNER_ACTION_ID)return@onGatt
             if (id == Protocol.ONBOARD_CONFIG_ID || id == Protocol.ONBOARD_ACTION_ID) {
                 log("RX БК: ${Protocol.hex(data)}")
@@ -888,3 +894,4 @@ class BleClient(private val context: Context, private val listener: Listener) {
         setState(State.IDLE)
     }
 }
+
