@@ -1,4 +1,4 @@
-# PJCAN CC4 — native Android telemetry and onboard controls (0.5.0)
+# PJCAN CC4 — native Android telemetry and onboard controls (0.5.1)
 
 Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0; individual telemetry validated in v0.2.0).
 Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no raw CAN injection, no firmware updates.
@@ -41,3 +41,7 @@ In the user log 0.4.1 started a direct saved-address connect at 16:59:53.358 wit
 ## v0.5.0 — original Mazda visual interface
 
 User-approved graphite/cyan/red design based on photographs of the owner's Mazda 3 BK. Native landscape navigation rail, full-screen overview, separate cabin and vehicle visualization. Clean compressed local artwork (no network or external media at runtime). All values come from the existing decoded readings; no simulated signals. The cabin shows the requested climate setpoint (AMB is excluded), fan speed, AUTO/A/C, source and direction, with smoothly animated vent, floor and windshield flows only while live telemetry and valid fan/airflow flags are present. Vehicle artwork is a static illustration; independent open door segments, hood and trunk are shown by a dynamic top-down schematic and status text. Missing group data is reset to unknown, not closed. A stopped stream is labeled as not updating; the cabin animation stops. The actual BLE state machine, commands and protocol decoder are unchanged from 0.4.2. The original data details, communication settings, journal and seven verified clock/BC buttons remain accessible. LCD configuration writes are intentionally deferred pending read/modify/write protocol validation, not simulated. UI needs physical testing at the user's CC4 viewport/density and vehicle telemetry.
+
+## v0.5.1 — visual refinement only
+
+Graphite panels and dark native dialogs, neutral data values, larger overview figures, softer continuously animated airflow with footwell and windshield outlets, and a miniature setpoint display in the cabin illustration. The large vehicle artwork uses a four-pose sheet keyed to the independent left front/rear door readings; the realistic overhead illustration highlights all four doors and hood/trunk separately, including the right side. Illustrations are not a full 3D model; the top view indicates the state rather than the exact real panel angle. Unknown values remain unknown. Existing BLE transport, decoding, auto-reconnection and onboard actions are unchanged. No new CAN writes or climate control commands. Physical viewport and visual alignment still require testing on CC4.

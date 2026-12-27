@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
@@ -124,6 +125,28 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun rounded(color: Int, radius: Int = 9) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
+    private fun darkCard(radius:Int=12) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(17,28,33),Color.rgb(8,15,19))
+    ).apply {
+        cornerRadius=dp(radius).toFloat()
+        setStroke(dp(1),AutomotiveColors.edge)
+    }
+    private fun controlBackground(): StateListDrawable = StateListDrawable().apply {
+        addState(intArrayOf(-android.R.attr.state_enabled),rounded(panel).apply { setStroke(dp(1),Color.rgb(25,39,44)) })
+        addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(23,63,69)).apply { setStroke(dp(1),accent) })
+        addState(intArrayOf(),darkCard(8))
+    }
+    private fun sectionHeading(label:String): LinearLayout = column().apply {
+        addView(text(label,15f).apply { setTypeface(typeface,Typeface.BOLD) })
+        addView(View(this@MainActivity).apply { background=rounded(AutomotiveColors.red,1) },
+            LinearLayout.LayoutParams(dp(27),dp(2)).apply { topMargin=dp(5);bottomMargin=dp(7) })
+    }
+    private fun styleDialog(dialog: AlertDialog) {
+        dialog.window?.setBackgroundDrawable(darkCard(14))
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(muted)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(AutomotiveColors.bright)
+    }
     private fun fit(view: TextView, min: Int, max: Int, lines: Int = 1): TextView = view.apply {
         maxLines = lines
         if (Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_SP)
@@ -133,10 +156,10 @@ class MainActivity : Activity(), BleClient.Listener {
             text = label; isAllCaps = false; textSize = 14f
             minHeight = dp(44); minimumHeight = dp(44)
             setPadding(dp(5), dp(2), dp(5), dp(2))
-            background = rounded(surface)
-            backgroundTintList = ColorStateList(
-                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-                intArrayOf(panel, Color.rgb(57, 91, 108), surface))
+            backgroundTintList = null
+            background = controlBackground()
+            stateListAnimator = null
+            elevation = 0f
             setTextColor(ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
                 intArrayOf(muted, Color.WHITE)))
@@ -168,8 +191,8 @@ class MainActivity : Activity(), BleClient.Listener {
             setPadding(dp(5), dp(4), dp(6), dp(4))
         }
         val rail = column().apply {
-            background = rounded(panel, 12)
-            setPadding(dp(5), dp(6), dp(5), dp(6))
+            background = darkCard(12)
+            setPadding(dp(4), dp(5), dp(4), dp(5))
         }
         val labels = listOf(0 to "Обзор", 5 to "Климат", 6 to "Авто", 1 to "Данные",
             2 to "БК / часы", 3 to "Связь", 4 to "Журнал")
@@ -190,7 +213,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 14f).apply { setTypeface(typeface, Typeface.BOLD) }
         head.addView(fit(brand,10,14), LinearLayout.LayoutParams(0, -1, 1f))
         status = text("Отключено", 12f, muted)
-        versionText = text("v0.5.0", 10f, muted)
+        versionText = text("v0.5.1", 10f, muted)
         head.addView(status)
         head.addView(versionText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
         content.addView(head, LinearLayout.LayoutParams(-1, dp(25)))
@@ -226,7 +249,7 @@ class MainActivity : Activity(), BleClient.Listener {
         connection.visibility = View.GONE
 
         journal = column().apply {
-            background = rounded(panel)
+            background = darkCard()
             setPadding(dp(9), dp(7), dp(9), dp(7))
         }
         logText = text("", 12f, Color.rgb(209, 224, 235)).apply {
@@ -250,16 +273,16 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(if (savedAddress == null) 3 else 0)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.5.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.5.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
     private fun createConnectionPage(): LinearLayout {
         val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun panelColumn(title: String): LinearLayout = column().apply {
-            background = rounded(panel, 9)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            addView(text(title, 15f).apply { setTypeface(typeface, Typeface.BOLD) })
+            background = darkCard()
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            addView(sectionHeading(title))
         }
         val left = panelColumn("Подключение")
         connectionStatus = text("Отключено", 12f, muted)
@@ -303,8 +326,8 @@ class MainActivity : Activity(), BleClient.Listener {
             }
         }
         middle.addView(autoSwitch)
-        savedText = fit(text("", 13f, muted), 10, 13, 3)
-        retryText = fit(text("", 12f, muted), 10, 12, 3)
+        savedText = fit(text("", 13f, AutomotiveColors.bright), 10, 13, 3).apply { gravity=Gravity.CENTER_VERTICAL }
+        retryText = fit(text("", 12f, muted), 10, 12, 3).apply { gravity=Gravity.TOP }
         middle.addView(savedText, LinearLayout.LayoutParams(-1, 0, 1f))
         middle.addView(retryText, LinearLayout.LayoutParams(-1, 0, 1f))
         forgetButton = action("Забыть устройство") {
@@ -422,12 +445,12 @@ class MainActivity : Activity(), BleClient.Listener {
 
     private fun addCard(parent: LinearLayout, query: Protocol.Query, heading: String) {
         val c = column().apply {
-            background = rounded(panel)
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = darkCard()
+            setPadding(dp(9), dp(8), dp(9), dp(8))
             isClickable = true
             setOnClickListener {
                 detailDialog?.dismiss()
-                val dialog = AlertDialog.Builder(this@MainActivity)
+                val dialog = AlertDialog.Builder(this@MainActivity, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(heading)
                     .setMessage(fullReadings[query] ?: "Нет данных")
                     .setPositiveButton("Закрыть", null).create()
@@ -435,10 +458,13 @@ class MainActivity : Activity(), BleClient.Listener {
                 detailQuery = query
                 dialog.setOnDismissListener { if (detailDialog === dialog) { detailDialog = null; detailQuery = null } }
                 dialog.show()
+                styleDialog(dialog)
             }
         }
-        c.addView(fit(text(heading, 14f).apply { setTypeface(typeface, Typeface.BOLD) }, 10, 14),
-            LinearLayout.LayoutParams(-1, dp(18)))
+        c.addView(fit(text(heading, 14f, accent).apply { setTypeface(typeface, Typeface.BOLD) }, 10, 14),
+            LinearLayout.LayoutParams(-1, dp(19)))
+        c.addView(View(this).apply { setBackgroundColor(AutomotiveColors.edge) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin=dp(4) })
         val value = fit(text("—", 14f, muted), 10, 15, 4).apply { gravity = Gravity.CENTER_VERTICAL }
         val updated = fit(text("Нет данных", 10f, muted), 9, 11)
         c.addView(value, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -465,7 +491,7 @@ class MainActivity : Activity(), BleClient.Listener {
 
     private fun createControlPage(): LinearLayout {
         val layout = column().apply {
-            background = rounded(panel)
+            background = rounded(bg)
             setPadding(dp(7), dp(5), dp(7), dp(5))
         }
         val strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -478,9 +504,9 @@ class MainActivity : Activity(), BleClient.Listener {
         layout.addView(controlResult, LinearLayout.LayoutParams(-1, dp(24)))
         val group = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun box(title: String): LinearLayout = column().apply {
-            background = rounded(bg)
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            addView(text(title, 14f).apply { setTypeface(typeface, Typeface.BOLD) })
+            background = darkCard()
+            setPadding(dp(10), dp(9), dp(10), dp(8))
+            addView(sectionHeading(title))
         }
         fun command(button: Protocol.OnboardButton, label: String = button.title): Button = action(label) {
             client.pressOnboard(button)
@@ -488,7 +514,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val clock = box("Штатные часы")
         clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK · часы"))
         clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Уд. CLOCK · настройка"))
-        clock.addView(fit(text("Дождись мигания часов.", 12f, muted), 10, 12, 2), LinearLayout.LayoutParams(-1, 0, 1f))
+        clock.addView(fit(text("Дождись мигания часов.", 12f, muted), 10, 12, 2), LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin=dp(6) })
         val adjust = box("Настройка")
         adjust.addView(buttonRow(command(Protocol.OnboardButton.HOURS, "H · часы +"), command(Protocol.OnboardButton.MINUTES, "M · минуты +")),
             LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(3) })
@@ -497,7 +523,7 @@ class MainActivity : Activity(), BleClient.Listener {
         trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Уд. INFO · вход в БК"))
         trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий"))
         trip.addView(fit(text("Уд. INFO только из часов. В режиме БК удержание может сбросить расход.", 12f, muted), 10, 12, 3),
-            LinearLayout.LayoutParams(-1, 0, 1f))
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin=dp(6) })
         listOf(clock, adjust, trip).forEachIndexed { index, view ->
             group.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(5) })
         }
@@ -533,9 +559,12 @@ class MainActivity : Activity(), BleClient.Listener {
             val selected = page == i
             val tone = if (selected) accent else muted
             b.backgroundTintList = null
-            b.background = rounded(if (selected) Color.rgb(20, 49, 56) else panel, 9).apply {
-                setStroke(dp(1), if (selected) accent else panel)
-            }
+            b.background = if(selected) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(18,67,75),Color.rgb(10,28,33))).apply {
+                cornerRadius=dp(9).toFloat()
+                setStroke(dp(1),accent)
+            } else rounded(Color.TRANSPARENT,9)
+            b.stateListAnimator=null
             b.setTextColor(tone)
             b.setCompoundDrawablesWithIntrinsicBounds(null, NavGlyph(i, dp(22), tone), null, null)
         }
@@ -594,7 +623,7 @@ class MainActivity : Activity(), BleClient.Listener {
         deviceList.removeAllViews()
         (deviceList.parent as? android.view.ViewGroup)?.removeView(deviceList)
         val scroll = ScrollView(this).apply { addView(deviceList); setPadding(dp(12), dp(6), dp(12), dp(6)) }
-        val dialog = AlertDialog.Builder(this).setTitle("Выбери PJCAN").setView(scroll)
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Выбери PJCAN").setView(scroll)
             .setNegativeButton("Отмена", null).create()
         scanDialog = dialog
         dialog.setOnDismissListener {
@@ -604,6 +633,7 @@ class MainActivity : Activity(), BleClient.Listener {
             }
         }
         dialog.show()
+        styleDialog(dialog)
         client.scan()
     }
 
@@ -667,7 +697,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.5.0"
+            versionText.text = "v0.5.1"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -714,7 +744,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.5.0"
+            versionText.text = "PJCAN $reading  ·  v0.5.1"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -775,7 +805,7 @@ class MainActivity : Activity(), BleClient.Listener {
             else -> display
         }
         if (value.text.toString() != summary) value.text = summary
-        val color = if (warning) amber else accent
+        val color = if (warning) amber else AutomotiveColors.bright
         if (value.currentTextColor != color) value.setTextColor(color)
         val stamp = "Ответ ${shortClock.format(Date())}"
         if (updated.text.toString() != stamp) updated.text = stamp

@@ -19,6 +19,8 @@ internal class VisualTelemetry {
 
     val flowFan: Int get() = climate?.takeIf { live && it.on && it.fan in 1..7 }?.fan ?: 0
     val setpoint: Double? get() = climate?.takeIf { it.on && !it.ambient }?.temperature
+    // Sprite sheet order: closed, front-left open, rear-left open, both left open.
+    val leftDoorPose: Int? get() = doors?.let { (if(it.frontLeft) 1 else 0) + (if(it.rearLeft) 2 else 0) }
     val opened: List<Pair<String, Boolean>>? get() = doors?.let {
         listOf("Передняя левая" to it.frontLeft, "Передняя правая" to it.frontRight,
             "Задняя левая" to it.rearLeft, "Задняя правая" to it.rearRight,

@@ -26,6 +26,16 @@ class VisualTelemetryTest {
         state.unavailable(Protocol.Query.CLIMATE)
         assertNull(state.climate); assertEquals(0,state.flowFan)
     }
+    @Test fun leftDoorArtMatchesAllFourStates() {
+        val state=VisualTelemetry()
+        assertNull(state.leftDoorPose)
+        for(front in listOf(false,true)) for(rear in listOf(false,true)) {
+            state.reading(Protocol.Query.DOORS, Protocol.Reading.Doors(front,true,rear,true,true,true))
+            assertEquals((if(front)1 else 0)+(if(rear)2 else 0),state.leftDoorPose)
+        }
+        state.clear()
+        assertNull(state.leftDoorPose)
+    }
     @Test fun eachDoorIsIndependentAndUnknownClears() {
         val state=VisualTelemetry()
         state.reading(Protocol.Query.DOORS, Protocol.Reading.Doors(true,false,false,true,true,false))
