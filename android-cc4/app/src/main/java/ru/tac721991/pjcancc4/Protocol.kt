@@ -82,6 +82,32 @@ object Protocol {
             telemetryQueries.map { it.id.toByte() }.toByteArray()
     fun streamStop(): ByteArray = byteArrayOf(CHOICE_ID.toByte(), 1, 0, 0)
 
+    // PJCAN 4.1 DeviceScannerValue / DeviceScannerAction, passive capture only.
+    // Adapter timeout is five seconds; the app never sends arbitrary CAN frames.
+    const val SCANNER_VALUE_ID = 0x06
+    const val SCANNER_ACTION_ID = 0x07
+    const val SCANNER_MTU = 343
+    fun scannerAction(enabled:Boolean) = byteArrayOf(SCANNER_ACTION_ID.toByte(),2,0,
+        if(enabled) 1 else 0,5)
+    fun scannerRead() = byteArrayOf(SCANNER_VALUE_ID.toByte(),0,0)
+    fun isScannerAck(bytes:ByteArray) = bytes.contentEquals(byteArrayOf(SCANNER_ACTION_ID.toByte(),0,0))
+    data class CanFrame(val id:Long,val data:ByteArray,val timestamp:ULong)
+    fun decodeScanner(bytes:ByteArray):List<CanFrame>? {
+        if(bytes.size!=340 || bytes.u8(0)!=SCANNER_VALUE_ID || bytes.u16(1)!=337)return null
+        val count=bytes.u8(3)
+        if(count>16)return null
+        val result=ArrayList<CanFrame>(count)
+        for(i in 0 until count){
+            val at=4+21*i
+            val len=bytes.u8(at+12)
+            if(len>8)return null
+            var time=0uL
+            for(j in 0..7)time=time or (bytes.u8(at+13+j).toULong() shl (8*j))
+            result.add(CanFrame(bytes.u32(at),bytes.copyOfRange(at+4,at+4+len),time))
+        }
+        return result
+    }
+
     /** Parse nested, length-prefixed frames without allowing unexpected command IDs. */
     fun decodeChoice(bytes: ByteArray): Map<Query, Reading>? {
         if (bytes.size < 3 || bytes.u8(0) != CHOICE_ID || bytes.u16(1) != bytes.size - 3) return null

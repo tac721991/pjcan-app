@@ -106,7 +106,7 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         val cellW=car.width/2;val cellH=car.height/2;val pose=model.leftDoorPose?:0
         val crop=Rect((pose%2)*cellW,(pose/2)*cellH,(pose%2+1)*cellW,(pose/2+1)*cellH)
         // The studio photograph blends into the same dark surface, not a separate card.
-        bloom(c,stage.centerX(),stage.centerY(),stage.width()*.5f,stage.height()*.5f,Color.rgb(52,113,128),47)
+        bloom(c,stage.centerX(),stage.centerY(),stage.width()*.5f,stage.height()*.5f,Color.rgb(44,91,112),24)
         val photo=c.saveLayer(stage,null)
         val hero=fit(c,car,stage,crop)
         feather(c,hero)
@@ -129,7 +129,7 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         val center=(rightX+rightEnd)/2
         val topRect=RectF(center-topW/2,topY,center+topW/2,topY+topH)
         p.reset();p.isAntiAlias=true
-        p.shader=RadialGradient(center,topRect.centerY(),topH*.72f,intArrayOf(Color.argb(37,40,107,117),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+        p.shader=RadialGradient(center,topRect.centerY(),topH*.72f,intArrayOf(Color.argb(21,40,90,103),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
         c.drawRect(rightX,topY,rightEnd,topY+topH,p);p.shader=null
         drawOverhead(c,topRect,doors)
         drawOverheadLighting(c,topRect,lamps)
@@ -199,12 +199,17 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         c.drawCircle(0f,0f,1f,p);p.shader=null;c.restore()
     }
     private fun lens(c:Canvas,x:Float,y:Float,rx:Float,ry:Float,col:Int,ring:Boolean=false,angle:Float=-12f){
-        bloom(c,x,y,rx*2.7f,ry*2.7f,col,108,angle)
-        c.save();c.rotate(angle,x,y)
-        p.reset();p.isAntiAlias=true;p.color=col
-        if(ring){p.style=Paint.Style.STROKE;p.strokeWidth=max(.8f,rx*.26f)}
-        else p.alpha=230
-        c.drawOval(x-rx,y-ry,x+rx,y+ry,p);c.restore()
+        // Diffuse glow beyond the lamp, soft light concentrated inside its lens.
+        bloom(c,x,y,rx*3.2f,ry*3.1f,col,107,angle)
+        if(ring){
+            c.save();c.rotate(angle,x,y)
+            p.reset();p.isAntiAlias=true;p.color=col
+            p.style=Paint.Style.STROKE;p.strokeWidth=max(.65f,rx*.19f);p.alpha=200
+            c.drawOval(x-rx,y-ry,x+rx,y+ry,p);c.restore()
+        }else{
+            bloom(c,x,y,rx*1.35f,ry*1.35f,col,244,angle)
+            bloom(c,x,y,rx*.72f,ry*.72f,Color.rgb(255,235,191),150,angle)
+        }
     }
 
     private fun drawHeroLighting(c:Canvas,r:RectF,l:VehicleLamps){
@@ -229,15 +234,15 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         if(l.angelEyes==true){
             lens(c,x(.305f),y(.595f),5.4f*k,6.6f*k,white,true)
             lens(c,x(.343f),y(.588f),4.6f*k,5.7f*k,white,true)
-            bloom(c,x(.131f),y(.551f),9f*k,8f*k,white,116)
+            bloom(c,x(.135f),y(.511f),9f*k,8f*k,white,116)
         }
         if(l.left==true){
-            lens(c,x(.365f),y(.574f),6f*k,2.7f*k,amber)
-            lens(c,x(.914f),y(.391f),2.6f*k,5.5f*k,amber,false,24f)
+            lens(c,x(.355f),y(.577f),6.3f*k,3.8f*k,amber)
+            lens(c,x(.916f),y(.344f),3.0f*k,5.9f*k,amber,false,-25f)
         }
-        if(l.right==true)lens(c,x(.127f),y(.557f),3f*k,2.9f*k,amber)
+        if(l.right==true)lens(c,x(.132f),y(.516f),2.1f*k,5.1f*k,amber,false,26f)
         // Rear lamp is partly hidden in the three-quarter front view.
-        if(l.reverse==true)bloom(c,x(.922f),y(.415f),8f*k,6f*k,white,180,25f)
+        if(l.reverse==true)bloom(c,x(.920f),y(.353f),5f*k,5f*k,white,180,25f)
     }
 
     private fun drawOverheadLighting(c:Canvas,r:RectF,l:VehicleLamps){
@@ -252,12 +257,12 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             }
         }
         if(l.left==true){
-            lens(c,x(.284f),y(.126f),2.6f*k,3.3f*k,amber,false,28f)
-            lens(c,x(.263f),y(.907f),2.6f*k,4f*k,amber,false,-30f)
+            lens(c,x(.284f),y(.108f),2.6f*k,3.3f*k,amber,false,28f)
+            lens(c,x(.278f),y(.910f),2.6f*k,4f*k,amber,false,-30f)
         }
         if(l.right==true){
-            lens(c,x(.716f),y(.126f),2.6f*k,3.3f*k,amber,false,-28f)
-            lens(c,x(.737f),y(.907f),2.6f*k,4f*k,amber,false,30f)
+            lens(c,x(.716f),y(.108f),2.6f*k,3.3f*k,amber,false,-28f)
+            lens(c,x(.722f),y(.910f),2.6f*k,4f*k,amber,false,30f)
         }
         if(l.reverse==true)for(t in listOf(.32f,.68f)){
             lens(c,x(t),y(.937f),2.7f*k,1.9f*k,white)
@@ -290,11 +295,9 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         val maskPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(source,0f,0f,maskPaint)
         val w=source.width.toFloat();val h=source.height.toFloat()
-        val mask=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE,Color.TRANSPARENT)
+        val mask=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE)
         maskPaint.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        maskPaint.shader=LinearGradient(0f,0f,w,0f,mask,floatArrayOf(0f,.115f,.955f,1f),Shader.TileMode.CLAMP)
-        canvas.drawRect(0f,0f,w,h,maskPaint)
-        maskPaint.shader=LinearGradient(0f,0f,0f,h,mask,floatArrayOf(0f,.055f,.87f,1f),Shader.TileMode.CLAMP)
+        maskPaint.shader=LinearGradient(0f,0f,w,0f,mask,floatArrayOf(0f,.115f,1f),Shader.TileMode.CLAMP)
         canvas.drawRect(0f,0f,w,h,maskPaint)
         source.recycle()
         return result
@@ -309,8 +312,17 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         val footer=H-62f
         val imageFrame=RectF(181f,0f,1000f,footer-3f)
         // Real aspect ratio; some dark space above the dashboard for the windscreen airflow.
-        val cabinFrame=RectF(181f,24f,1000f,footer-4f)
-        val r=fit(c,cabin,cabinFrame)
+        val cabinFrame=RectF(181f,16f,1000f,footer)
+        // The studio glow belongs to the readouts only. All other space is graphite.
+        box(c,220f,0f,780f,footer,Color.rgb(10,13,17))
+        fade(c,180f,0f,40f,footer,Color.TRANSPARENT,Color.rgb(10,13,17))
+        val scale=max(cabinFrame.width()/cabin.width,cabinFrame.height()/cabin.height)
+            .coerceAtMost(cabinFrame.width()/cabin.width*1.34f)
+        val cw=cabin.width*scale;val ch=cabin.height*scale
+        val r=RectF(cabinFrame.centerX()-cw/2,cabinFrame.centerY()-ch/2,
+            cabinFrame.centerX()+cw/2,cabinFrame.centerY()+ch/2)
+        c.save();c.clipRect(imageFrame);p.reset();p.isAntiAlias=true;p.isFilterBitmap=true
+        c.drawBitmap(cabin,null,r,p);c.restore()
         val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
         val fan=model.flowFan
         val tint=AirflowPalette.color(model.setpointCelsius)
@@ -349,12 +361,12 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
             air.draw(c,r,a,b,q,e,u,v,ex,ey,initial,end,animatedTint,flowAmounts[mode],animatedFan,seconds,offset)
         }
         // Windshield: broad low-profile fan following the glass, not detached cones.
-        flow(2,.295f,.085f,.295f,.043f,.267f,-.015f,.23f,-.092f,.17f,.23f,.2)
-        flow(2,.505f,.071f,.505f,.023f,.505f,-.025f,.505f,-.105f,.215f,.27f,.4)
-        flow(2,.714f,.085f,.714f,.043f,.741f,-.015f,.78f,-.092f,.17f,.23f,.6)
+        flow(2,.29f,.095f,.28f,.062f,.247f,.025f,.216f,-.032f,.13f,.19f,.2)
+        flow(2,.505f,.080f,.505f,.05f,.505f,.005f,.505f,-.045f,.21f,.27f,.4)
+        flow(2,.714f,.095f,.721f,.062f,.751f,.025f,.786f,-.032f,.13f,.19f,.6)
         // Feet: wide under-dash outlets, aligned with the middle of each seat/footwell.
-        flow(1,.304f,.633f,.304f,.73f,.292f,.83f,.282f,.97f,.127f,.18f,.18)
-        flow(1,.739f,.633f,.739f,.73f,.742f,.83f,.757f,.97f,.127f,.18f,.56)
+        flow(1,.304f,.633f,.305f,.72f,.295f,.83f,.282f,.94f,.133f,.15f,.18)
+        flow(1,.739f,.633f,.741f,.72f,.747f,.83f,.757f,.94f,.133f,.15f,.56)
         // Face: each stream starts across the width of its actual grille.
         flow(0,.168f,.229f,.168f,.36f,.205f,.44f,.24f,.68f,.052f,.13f,.0)
         flow(0,.471f,.201f,.471f,.35f,.392f,.45f,.34f,.70f,.060f,.15f,.12)

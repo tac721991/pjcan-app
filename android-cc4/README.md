@@ -1,4 +1,4 @@
-# PJCAN CC4 — native Android telemetry and onboard controls (0.6.1)
+# PJCAN CC4 — native Android telemetry and onboard controls (0.6.2)
 
 Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0; individual telemetry validated in v0.2.0).
 Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no raw CAN injection, no firmware updates.
@@ -58,3 +58,9 @@ Feathered large vehicle artwork without a door-outline overlay; uninterrupted or
 Climate uses a reusable textured mesh with broad real-outlet origins, curved centerlines, transparent cross-sections, softly fading ends and moving luminance bands at the requested fan speed. The setpoint-based color and flow mode/intensity transition smoothly, stale/missing live data hides animation. The miniature setpoint is centered on the head-unit screen. Original cabin aspect ratio remains intact. No climate control, new configuration write or LCD control has been introduced. Real CC4 testing is required for visual positioning, smoothness, sign of belt signal, and 250 ms link stability.
 
 All pages now use a single continuous Mazda studio-inspired graphite/teal background across the entire content area to the right of the unchanged dark navigation rail; artwork is alpha-feathered against it and diagnostic cards are subtly translucent. The menu and dialogs retain readable contrast.
+
+## v0.6.2 — visual polish and light diagnostics
+
+Seatbelt display polarity corrected using the owner's actual test (asserted = fastened, clear = unfastened while live ACC is present). Refined localized optical glow and coordinates for turn indicators, rear lamp and existing ACC/parking-brake angel-eye and high-beam logic; no guessed low beam. Darker common backdrop and cards, atmosphere limited to the left-hand climate readouts, cabin keeps its aspect ratio, airflow has moving soft longitudinal ribbons with setpoint-based color.
+
+Connection → Проверка света: manually select each real switch position (off, parking lamps, low beam, high beam), capture AMP_ILLUM (Device bit 4) and high-beam readings; these bits are not treated as a confirmed low-beam signal. Optional passive CAN capture uses documented PJ41 DeviceScannerAction/DeviceScannerValue with five-second adapter timeout, only for activated PJCAN 4.2.x / firmware 4.1.8.1 with fresh stationary ACC + parking brake readings and no display exchange. It stops normal ChoiceValue before starting, requires ATT MTU >=343 for the complete 340-byte record, checks both response and GATT acknowledgement, uses bounded capture/polling, then stops the scanner and restores standard telemetry. On timeout it closes GATT, never retries a scan or sends raw CAN messages. App background/disconnect stops or cancels the capture. Results stay locally in a separate bounded copyable log. Original BLE negotiation remains unchanged; a larger MTU is attempted only for explicitly requested scanner capture. Actual scanner compatibility and lamp mapping need validation on the vehicle.

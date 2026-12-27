@@ -19,7 +19,7 @@ internal data class SceneGeometry(val scale:Float,val height:Float,val offsetX:F
 /** Requested climate setpoint, NOT measured outlet temperature. */
 internal object AirflowPalette {
     private val stops=floatArrayOf(16f,18f,22f,25f,29f)
-    private val colors=intArrayOf(0xff438bff.toInt(),0xff4bcfff.toInt(),0xffa3e1e9.toInt(),0xffffaf69.toInt(),0xffff5d50.toInt())
+    private val colors=intArrayOf(0xff438bff.toInt(),0xff4bcfff.toInt(),0xff78d3e6.toInt(),0xffffaf69.toInt(),0xffff5d50.toInt())
     fun color(celsius:Double?):Int {
         if(celsius==null || !celsius.isFinite()) return 0xffa1b4bc.toInt()
         val t=celsius.toFloat()

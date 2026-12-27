@@ -42,17 +42,17 @@ internal class VisualTelemetry {
 
 internal enum class BeltStatus { UNKNOWN, UNFASTENED, FASTENED }
 
-/** Display-only interpretation; the PJ CAN bit is the seatbelt warning, not occupancy. */
+/** Display-only interpretation; seatbelt polarity verified on this Mazda 3 BK; not an occupancy indication. */
 internal data class VehicleLamps(
     val left:Boolean?, val right:Boolean?, val reverse:Boolean?, val highBeam:Boolean?,
     val angelEyes:Boolean?, val driverBelt:BeltStatus, val passengerBelt:BeltStatus
 ) {
     companion object {
         fun from(s:Protocol.Reading.Sensors?):VehicleLamps {
-            fun belt(warning:Boolean?)=when {
-                s?.acc!=true || warning==null -> BeltStatus.UNKNOWN
-                warning -> BeltStatus.UNFASTENED
-                else -> BeltStatus.FASTENED
+            fun belt(fastened:Boolean?)=when {
+                s?.acc!=true || fastened==null -> BeltStatus.UNKNOWN
+                fastened -> BeltStatus.FASTENED
+                else -> BeltStatus.UNFASTENED
             }
             return VehicleLamps(s?.left,s?.right,s?.reverse,s?.highBeam,
                 s?.let{it.acc && !it.handbrake},belt(s?.driverBelt),belt(s?.passengerBelt))

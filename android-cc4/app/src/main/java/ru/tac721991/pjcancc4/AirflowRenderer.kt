@@ -13,22 +13,23 @@ import kotlin.math.*
  * One small reusable texture and buffers; no full-screen bitmap per animation frame.
  */
 internal class AirflowRenderer {
-    private val cols=8
-    private val rows=24
+    private val cols=12
+    private val rows=36
     private val vertices=FloatArray((cols+1)*(rows+1)*2)
     private val colors=IntArray((cols+1)*(rows+1))
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-    private val texture=Bitmap.createBitmap(72,144,Bitmap.Config.ARGB_8888).apply {
+    private val texture=Bitmap.createBitmap(128,192,Bitmap.Config.ARGB_8888).apply {
         val pixels=IntArray(width*height)
         for(y in 0 until height) {
             val t=y.toFloat()/(height-1)
-            val entrance=.43f+.57f*smoothstep((t/.15f).coerceIn(0f,1f))
-            val exit=(1f-smoothstep(((t-.43f)/.57f).coerceIn(0f,1f)))
+            val entrance=.82f+.18f*smoothstep((t/.12f).coerceIn(0f,1f))
+            val exit=(1f-smoothstep(((t-.50f)/.50f).coerceIn(0f,1f)))
             for(x in 0 until width) {
                 val u=x.toFloat()/(width-1)
-                val envelope=sin(PI*u).coerceAtLeast(0.0).pow(1.75).toFloat()
-                // Barely perceptible longitudinal strands, no hard streaks.
-                val strand=.87f+.13f*cos((u*5.0+.1*t)*2*PI).toFloat()
+                val envelope=sin(PI*u).coerceAtLeast(0.0).pow(.85).toFloat()
+                // Soft transparent ribbons with defined longitudinal cores.
+                val stripe=(.5+.5*cos((u*7.0+.07*t)*2*PI)).pow(3.0).toFloat()
+                val strand=.15f+.85f*stripe
                 val a=(255*entrance*exit*envelope*strand).roundToInt().coerceIn(0,255)
                 pixels[y*width+x]=Color.argb(a,255,255,255)
             }
@@ -59,8 +60,8 @@ internal class AirflowRenderer {
             val nx=-ty/len*span;val ny=tx/len*span
             // Low contrast traveling bands, smoothly advected at the fan's speed.
             val q=t*2.35-seconds*(.48+strength*.9)+phase
-            val wave=.72f+.28f*(.5f+.5f*cos(2*PI*q).toFloat())
-            val opacity=(amount*(.26f+.49f*strength)*wave*255).roundToInt().coerceIn(0,255)
+            val wave=.68f+.32f*(.5f+.5f*cos(2*PI*q).toFloat())
+            val opacity=(amount*(.36f+.48f*strength)*wave*255).roundToInt().coerceIn(0,255)
             val color=Color.argb(opacity,Color.red(tint),Color.green(tint),Color.blue(tint))
             for(i in 0..cols){
                 val k=j*(cols+1)+i

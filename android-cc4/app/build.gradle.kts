@@ -11,8 +11,8 @@ android {
         applicationId = "ru.tac721991.pjcancc4"
         minSdk = 23
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.6.1"
+        versionCode = 16
+        versionName = "0.6.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

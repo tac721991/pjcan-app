@@ -15,11 +15,11 @@ internal class MazdaAtmosphere:Drawable(){
         if(w<=0f || h<=0f)return
         canvas.save();canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
         paint.shader=LinearGradient(0f,0f,w*.9f,h,intArrayOf(
-            Color.rgb(9,12,16),Color.rgb(12,21,28),Color.rgb(7,9,10)),
+            Color.rgb(9,12,16),Color.rgb(10,16,22),Color.rgb(7,9,10)),
             floatArrayOf(0f,.47f,1f),Shader.TileMode.CLAMP)
         canvas.drawRect(0f,0f,w,h,paint)
-        glow(canvas,w*.39f,h*.70f,w*.52f,h*.63f,Color.argb(116,28,101,119))
-        glow(canvas,w*.81f,h*.22f,w*.45f,h*.64f,Color.argb(48,31,66,100))
+        glow(canvas,w*.39f,h*.70f,w*.52f,h*.63f,Color.argb(68,28,84,100))
+        glow(canvas,w*.81f,h*.22f,w*.45f,h*.64f,Color.argb(28,31,56,82))
         paint.shader=null;canvas.restore()
     }
     private fun glow(c:Canvas,x:Float,y:Float,rx:Float,ry:Float,col:Int){

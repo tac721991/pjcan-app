@@ -107,6 +107,15 @@ class MainActivity : Activity(), BleClient.Listener {
     private var detailDialog: AlertDialog? = null
     private var detailQuery: Protocol.Query? = null
     private var scanDialog: AlertDialog? = null
+    private var lightDialog:AlertDialog?=null
+    private var lightStatusView:TextView?=null
+    private var lightLiveView:TextView?=null
+    private var lightCaptureButton:Button?=null
+    private var lightSampleButton:Button?=null
+    private var lightBusy=false
+    private val lightEntries=ArrayDeque<String>()
+    private var lightMessage="Выберите реальное положение переключателя света."
+    private val lightModes=listOf("Выкл.","Габариты","Ближний","Дальний")
     private var currentState = BleClient.State.IDLE
     private var active = false
     private var live = false
@@ -126,9 +135,9 @@ class MainActivity : Activity(), BleClient.Listener {
     }
     private fun darkCard(radius:Int=12,translucent:Boolean=true) = GradientDrawable(
         GradientDrawable.Orientation.TL_BR, intArrayOf(
-            Color.argb(if(translucent)188 else 255,24,33,40),
-            Color.argb(if(translucent)148 else 255,12,16,20))
-    ).apply { cornerRadius=dp(radius).toFloat() }
+            Color.argb(if(translucent)230 else 255,18,24,28),
+            Color.argb(if(translucent)215 else 255,10,14,17))
+    ).apply { cornerRadius=dp(radius).toFloat();setStroke(dp(1),Color.argb(98,66,85,91)) }
     private fun controlBackground(): StateListDrawable = StateListDrawable().apply {
         addState(intArrayOf(-android.R.attr.state_enabled),rounded(Color.rgb(13,15,16),8))
         addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(35,47,50),8))
@@ -248,7 +257,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.6.1",12f,muted),10,12,2)
+        versionText = fit(text("v0.6.2",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
@@ -304,7 +313,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(6)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.6.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.6.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -387,14 +396,98 @@ class MainActivity : Activity(), BleClient.Listener {
             if (active) client.stopTelemetry() else startRead(true, true)
         }
         for (button in listOf(queryButton, snapshotButton, liveButton)) right.addAction(button)
+        right.addAction(action("Проверка света"){showLightDiagnostics()})
         right.addView(modeText,LinearLayout.LayoutParams(-1,dp(49)).apply { topMargin=dp(6) })
-        right.addView(fit(text("Чтение запускается при соединении. В фоне BLE освобождается.", 12f, muted), 10, 12, 3),
-            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(4) })
+        
         listOf(left, middle, right).forEachIndexed { index, view ->
             columns.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(6) })
         }
         page.addView(columns,LinearLayout.LayoutParams(-1,0,1f))
         return page
+    }
+
+    private fun addLightEntry(message:String){
+        lightEntries.addLast("${clock.format(Date())} $message")
+        while(lightEntries.size>1600)lightEntries.removeFirst()
+    }
+    private fun lightSnapshot(label:String):Boolean{
+        val d=visual.device;val sensors=visual.sensors
+        if(currentState!=BleClient.State.STREAMING || !visual.live || d==null || sensors==null ||
+            visual.movement?.speed!=0.0 || !sensors.acc || !sensors.handbrake){
+            lightStatusView?.text="Сначала запустите онлайн-поток на стоянке с ACC и ручником."
+            return false
+        }
+        val record="$label: AMP_ILLUM=${if(d.ampOutput)1 else 0}, HIGH_BEAM=${if(sensors.highBeam)1 else 0}"
+        addLightEntry(record)
+        log("LIGHT $record")
+        lightMessage="Зафиксировано: $record"
+        lightStatusView?.text=lightMessage
+        return true
+    }
+    private fun updateLightDialog(){
+        val d=visual.device;val sensors=visual.sensors
+        val online=currentState==BleClient.State.STREAMING && visual.live
+        val shown=if(online && d!=null && sensors!=null)
+            "AMP_ILLUM: ${if(d.ampOutput)1 else 0}  •  Дальний: ${if(sensors.highBeam)1 else 0}"
+            else "Текущие сигналы: —"
+        if(lightLiveView?.text?.toString()!=shown)lightLiveView?.text=shown
+        lightSampleButton?.isEnabled=online && !lightBusy
+        lightCaptureButton?.isEnabled=lightBusy || online
+        lightCaptureButton?.text=if(lightBusy)"Остановить CAN" else "Запись CAN (до 5 с)"
+    }
+    private fun showLightDiagnostics(){
+        if(lightDialog!=null)return
+        val body=column().apply{setPadding(dp(18),dp(8),dp(18),dp(8))}
+        body.addView(text("Только на стоянке с включённым ACC и ручником. Переключите свет вручную; выберите его положение. AMP_ILLUM — проверяемый сигнал, не подтверждённый ближний.",12f,muted))
+        val selected=Spinner(this).apply{
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,lightModes)
+        }
+        body.addView(selected,LinearLayout.LayoutParams(-1,dp(43)))
+        lightLiveView=text("Текущие сигналы: —",15f,accent)
+        body.addView(lightLiveView,LinearLayout.LayoutParams(-1,dp(28)))
+        lightSampleButton=action("Зафиксировать AMP"){lightSnapshot(lightModes[selected.selectedItemPosition])}
+        lightCaptureButton=action("Запись CAN (до 5 с)"){
+            if(lightBusy)client.stopLightCapture()
+            else{
+                val label=lightModes[selected.selectedItemPosition]
+                if(lightSnapshot(label)){
+                    addLightEntry("BEGIN CAN • $label")
+                    client.captureLight(label)
+                }
+            }
+        }
+        body.addView(buttonRow(lightSampleButton!!,lightCaptureButton!!))
+        lightStatusView=fit(text(lightMessage,13f,AutomotiveColors.bright),11,13,3)
+        body.addView(lightStatusView,LinearLayout.LayoutParams(-1,dp(54)).apply{topMargin=dp(6)})
+        val copy=action("Копировать результаты"){
+            val result=lightEntries.joinToString("\n")
+            if(result.isNotEmpty()){
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("PJCAN light diagnostics",result))
+                Toast.makeText(this,"Результаты скопированы",Toast.LENGTH_SHORT).show()
+            }else Toast.makeText(this,"Нет записей",Toast.LENGTH_SHORT).show()
+        }
+        val reset=action("Очистить"){if(!lightBusy){lightEntries.clear();lightMessage="Записи очищены";lightStatusView?.text=lightMessage}}
+        body.addView(buttonRow(copy,reset))
+        val scroll=ScrollView(this).apply{addView(body)}
+        val dialog=AlertDialog.Builder(this).setTitle("Проверка света").setView(scroll).setNegativeButton("Закрыть",null).create()
+        lightDialog=dialog
+        dialog.setOnDismissListener{
+            client.stopLightCapture()
+            lightDialog=null;lightStatusView=null;lightLiveView=null;lightCaptureButton=null;lightSampleButton=null
+        }
+        dialog.show();styleDialog(dialog);updateLightDialog()
+    }
+    override fun lightScanStatus(message:String,active:Boolean){
+        lightBusy=active;lightMessage=message
+        addLightEntry(message);log("LIGHT $message")
+        lightStatusView?.text=message
+        updateLightDialog()
+    }
+    override fun lightScanFrames(label:String,frames:List<Protocol.CanFrame>){
+        frames.forEach{frame->
+            addLightEntry("$label ID=${frame.id.toString(16).uppercase(Locale.ROOT)} DLC=${frame.data.size} ${Protocol.hex(frame.data)} t=${frame.timestamp}")
+        }
+        lightStatusView?.text="$label • получено кадров: ${frames.size} (последний пакет)"
     }
 
     private fun updateConnectionInfo() {
@@ -703,9 +796,10 @@ class MainActivity : Activity(), BleClient.Listener {
             BleClient.State.STREAM_START -> "Запуск потока…"
             BleClient.State.STREAMING -> "Подключено • онлайн"
             BleClient.State.STREAM_STOP -> "Остановка потока…"
+            BleClient.State.CAN_SCAN -> "Подключено • CAN-диагностика"
         }
         val connected = state == BleClient.State.READY || state == BleClient.State.QUERYING ||
-            state == BleClient.State.STREAM_START || state == BleClient.State.STREAMING || state == BleClient.State.STREAM_STOP
+            state == BleClient.State.STREAM_START || state == BleClient.State.STREAMING || state == BleClient.State.STREAM_STOP || state == BleClient.State.CAN_SCAN
         status.contentDescription=message
         status.setTextColor(if (connected) Color.rgb(70,224,122) else AutomotiveColors.red)
         if (::connectionStatus.isInitialized && connectionStatus.text.toString() != message) connectionStatus.text = message
@@ -725,7 +819,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.6.1"
+            versionText.text = "v0.6.2"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -738,6 +832,7 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         updateButtons()
         updateConnectionInfo()
+        updateLightDialog()
     }
 
     private fun updateButtons() {
@@ -772,7 +867,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.6.1"
+            versionText.text = "PJCAN $reading  ·  v0.6.2"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -785,9 +880,10 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         visual.reading(query, reading)
         refreshVisuals()
+        if(lightDialog!=null)updateLightDialog()
         val (value, updated) = cards[query] ?: return
         val display = when (reading) {
-            is Protocol.Reading.Device -> "Напряжение   ${positive(reading.voltage, "В")}\nПлата   ${reading.hardware}\nАктивация   ${if (reading.activated) "да" else "нет"}\nВремя работы   ${duration(reading.uptimeSeconds)}\nREVERSE   ${flag(reading.reverseOutput)}  •  AMP   ${flag(reading.ampOutput)}"
+            is Protocol.Reading.Device -> "Напряжение   ${positive(reading.voltage, "В")}\nПлата   ${reading.hardware}\nАктивация   ${if (reading.activated) "да" else "нет"}\nВремя работы   ${duration(reading.uptimeSeconds)}\nREVERSE   ${flag(reading.reverseOutput)}  •  AMP_ILLUM   ${flag(reading.ampOutput)}"
             is Protocol.Reading.Engine -> buildString {
                 append("${reading.rpm} об/мин  •  ${if (reading.running) "работает" else "остановлен"}\n")
                 append("ОЖ   ${if (reading.running) "${reading.coolant} °C" else "—"}\n")
@@ -845,6 +941,7 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         visual.unavailable(query)
         refreshVisuals()
+        if(lightDialog!=null)updateLightDialog()
         fullReadings.remove(query)
         if (detailQuery == query) detailDialog?.setMessage(reason)
         cards[query]?.let { (value, updated) ->
@@ -901,6 +998,7 @@ class MainActivity : Activity(), BleClient.Listener {
         reconnect.foreground = false
         cancelRetry()
         scanDialog?.dismiss()
+        lightDialog?.dismiss()
         uiHandler.removeCallbacks(initialRead)
         autoReadPending = false
         if (::client.isInitialized) client.disconnect("Приложение в фоне — соединение освобождено")
@@ -913,6 +1011,7 @@ class MainActivity : Activity(), BleClient.Listener {
         uiHandler.removeCallbacks(initialRead)
         uiHandler.removeCallbacks(journalRefresh)
         detailDialog?.dismiss()
+        lightDialog?.dismiss()
         scanDialog?.dismiss()
         if (::client.isInitialized) client.disconnect()
         super.onDestroy()

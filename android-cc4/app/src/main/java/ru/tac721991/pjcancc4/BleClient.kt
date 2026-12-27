@@ -25,9 +25,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun polling(active: Boolean, live: Boolean)
         fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String)
         fun onboardResult(message: String)
+        fun lightScanStatus(message:String, active:Boolean)
+        fun lightScanFrames(label:String, frames:List<Protocol.CanFrame>)
     }
 
-    enum class State { IDLE, SCANNING, AUTO_SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
+    enum class State { IDLE, SCANNING, AUTO_SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP, CAN_SCAN }
     private val handler = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var currentGatt: BluetoothGatt? = null
@@ -69,6 +71,99 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private val nextQuery = Runnable { advanceBatch() }
     private fun log(msg: String) = listener.log(msg)
     private fun setState(value: State) { state = value; listener.state(value); updateOnboardControls() }
+
+    private enum class LightStage { MTU, START, POLL, STOP }
+    private var lightLabel:String?=null
+    private var lightStage:LightStage?=null
+    private var lightWriteAck=false
+    private var lightReply=false
+    private var lightDeadline=0L
+    private var lightCancel=false
+    private var lightClose:String?=null
+    private var lightCount=0
+    private val lightPoll=Runnable { nextLightPoll() }
+
+    /** Only while stationary, with fresh verified telemetry. No CAN transmissions. */
+    fun captureLight(label:String) {
+        if(lightLabel!=null || !streamEligible() || lastSensors?.handbrake!=true || onboardExchange!=null){
+            listener.lightScanStatus("Нужны онлайн, ACC, скорость 0, ручник и свободный обмен БК (PJCAN 4.1.8.1).",false)
+            return
+        }
+        lightLabel=label;lightCancel=false;lightClose=null;lightCount=0
+        listener.lightScanStatus("Пауза телеметрии: $label",true)
+        stopTelemetry("Пауза для пассивного CAN-сканирования")
+    }
+    fun stopLightCapture(){
+        if(lightLabel==null)return
+        lightCancel=true
+        if(state==State.CAN_SCAN && lightStage==null)nextLightPoll()
+    }
+    private fun beginLightScan(){
+        if(lightCancel){finishLightScan("Отменено");return}
+        setState(State.CAN_SCAN)
+        if(mtuSize>=Protocol.SCANNER_MTU){startLightScanner();return}
+        lightStage=LightStage.MTU
+        listener.lightScanStatus("Проверка MTU для полного CAN-пакета…",true)
+        try{
+            if(currentGatt?.requestMtu(517)==true)timeout(4000){closeNow("CAN: нет ответа на MTU; сканер не запускался")}
+            else finishLightScan("CAN: не удалось запросить MTU; нужен MTU ≥343.")
+        }catch(e:Exception){finishLightScan("CAN: MTU недоступен: ${e.message}")}
+    }
+    private fun startLightScanner(){
+        if(lightCancel){finishLightScan("Отменено");return}
+        lightDeadline=SystemClock.elapsedRealtime()+4000
+        listener.lightScanStatus("Пассивная запись: ${lightLabel} (до 5 с)",true)
+        sendLight(LightStage.START,Protocol.scannerAction(true))
+    }
+    private fun sendLight(stage:LightStage,bytes:ByteArray){
+        handler.removeCallbacks(lightPoll)
+        lightStage=stage;lightWriteAck=false;lightReply=false
+        try{
+            streamWrite(bytes,"CAN scanner")
+            timeout(1800){closeNow("CAN: нет полного ответа/подтверждения. Автоотключение сканера через 5 с.")}
+        }catch(e:Exception){closeNow("CAN: ошибка обмена: ${e.message}")}
+    }
+    private fun lightWritten(status:Int){
+        if(lightStage==null || lightStage==LightStage.MTU)return
+        if(status!=BluetoothGatt.GATT_SUCCESS){closeNow("CAN: GATT отклонил запрос ($status)");return}
+        lightWriteAck=true;completeLight()
+    }
+    private fun lightReceived(bytes:ByteArray){
+        if(lightReply)return
+        when(lightStage){
+            LightStage.START,LightStage.STOP->if(!Protocol.isScannerAck(bytes))return
+            LightStage.POLL->{
+                val frames=Protocol.decodeScanner(bytes)?:return
+                lightCount+=frames.size
+                listener.lightScanFrames(lightLabel.orEmpty(),frames)
+            }
+            else->return
+        }
+        lightReply=true;completeLight()
+    }
+    private fun completeLight(){
+        if(!lightWriteAck || !lightReply)return
+        cancelTimer()
+        val finished=lightStage==LightStage.STOP
+        lightStage=null
+        if(finished){finishLightScan("Готово: $lightCount кадров • обычная телеметрия возобновляется");return}
+        if(lightCancel || SystemClock.elapsedRealtime()>=lightDeadline)nextLightPoll()
+        else handler.postDelayed(lightPoll,350)
+    }
+    private fun nextLightPoll(){
+        if(state!=State.CAN_SCAN || lightStage!=null)return
+        if(lightCancel || SystemClock.elapsedRealtime()>=lightDeadline)
+            sendLight(LightStage.STOP,Protocol.scannerAction(false))
+        else sendLight(LightStage.POLL,Protocol.scannerRead())
+    }
+    private fun finishLightScan(message:String){
+        cancelTimer();handler.removeCallbacks(lightPoll)
+        val close=lightClose
+        lightLabel=null;lightStage=null;lightClose=null;lightCancel=false
+        listener.lightScanStatus(message,false)
+        if(close!=null){closeNow(close);return}
+        setState(State.READY);startTelemetry(true)
+    }
 
     private fun streamEligible(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -341,6 +436,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
             when (state) {
                 State.MTU -> subscribe(gatt)
                 State.SETTLING -> settleConnection() // CC4 may report a second MTU callback after CCCD.
+                State.CAN_SCAN -> if(lightStage==LightStage.MTU){
+                    cancelTimer()
+                    if(status==BluetoothGatt.GATT_SUCCESS && mtuSize>=Protocol.SCANNER_MTU)startLightScanner()
+                    else finishLightScan("CAN: MTU $mtuSize недостаточен (нужно ≥343); сканер не запускался.")
+                }
                 else -> Unit
             }
         }
@@ -359,6 +459,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = onGatt(gatt) {
             log("onCharacteristicWrite: ${ch.uuid}, status=$status")
             if (ch.uuid != Protocol.CHARACTERISTIC) return@onGatt
+            if(state==State.CAN_SCAN){lightWritten(status);return@onGatt}
             val exchange = onboardExchange
             if (exchange != null) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -530,10 +631,10 @@ class BleClient(private val context: Context, private val listener: Listener) {
         } catch (e: Exception) { fail("Ошибка запуска потока: $e") }
     }
 
-    private fun streamWrite(data: ByteArray) {
+    private fun streamWrite(data: ByteArray,kind:String="ChoiceValue") {
         val gatt = currentGatt ?: error("Нет соединения")
         val ch = characteristic ?: error("Нет характеристики")
-        log("TX ChoiceValue: ${Protocol.hex(data)}")
+        log("TX $kind: ${Protocol.hex(data)}")
         val started = if (Build.VERSION.SDK_INT >= 33) {
             val result = gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
             log("writeCharacteristic: $result")
@@ -613,6 +714,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         log("ChoiceValue: запись остановки подтверждена GATT")
         val closeReason = disconnectAfterStop
         if (closeReason != null) { closeNow(closeReason); return }
+        if(lightLabel!=null){finishBatch("Телеметрия приостановлена");beginLightScan();return}
         setState(State.READY)
         if (fallbackAfterStop && batch) {
             streamingFallback = true
@@ -658,6 +760,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
         onGatt(gatt) {
         if (uuid == Protocol.CHARACTERISTIC && data.isNotEmpty()) {
             val id = data[0].toInt() and 0xff
+            if(state==State.CAN_SCAN){lightReceived(data);return@onGatt}
+            if(id==Protocol.SCANNER_VALUE_ID || id==Protocol.SCANNER_ACTION_ID)return@onGatt
             if (id == Protocol.ONBOARD_CONFIG_ID || id == Protocol.ONBOARD_ACTION_ID) {
                 log("RX БК: ${Protocol.hex(data)}")
                 val exchange = onboardExchange
@@ -731,6 +835,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private fun fail(reason: String) { log("ОШИБКА: $reason"); closeNow("Отключение после ошибки") }
 
     fun disconnect(reason: String = "Отключение пользователем") {
+        if(state==State.CAN_SCAN){lightClose=reason;stopLightCapture();return}
         if (state == State.STREAM_START || state == State.STREAMING || state == State.STREAM_STOP) {
             disconnectAfterStop = reason
             stopTelemetry("Остановка потока перед отключением")
@@ -742,6 +847,9 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private fun closeNow(reason: String) {
         if (state == State.SCANNING || state == State.AUTO_SCANNING) { log(reason); stopScan(); return }
         cancelTimer()
+        handler.removeCallbacks(lightPoll)
+        if(lightLabel!=null)listener.lightScanStatus("CAN: $reason",false)
+        lightLabel=null;lightStage=null;lightCancel=false;lightClose=null
         cancelOnboardTimer()
         handler.removeCallbacks(cooldownRefresh)
         onboardCooldownUntil = 0L
