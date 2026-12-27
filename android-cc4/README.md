@@ -1,4 +1,4 @@
-# PJCAN CC4 — native Android telemetry and onboard controls (0.4.2)
+# PJCAN CC4 — native Android telemetry and onboard controls (0.5.0)
 
 Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0; individual telemetry validated in v0.2.0).
 Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no raw CAN injection, no firmware updates.
@@ -37,3 +37,7 @@ On the CC4, 0.4.0 wrote the first version request immediately after CCCD; a seco
 ## v0.4.2 auto-reconnect fix
 
 In the user log 0.4.1 started a direct saved-address connect at 16:59:53.358 without receiving a GATT callback before manual cancellation 7.359 seconds later. Manual scan found the adapter and CONNECTED arrived 223 ms after connectGatt. Replace direct getRemoteDevice reconnect with the same BLE scan as manual selection, accepting only the saved MAC, and pass the live ScanResult device to connectGatt. Scan completion transitions directly to CONNECTING, preserving the prepared automatic telemetry request. Absence of the adapter or an unavailable Bluetooth stack schedules another foreground attempt with capped backoff. Manual disconnect and entering the background stop the scan. Post-subscription quiet time, telemetry, controls, firmware checks and UI are unchanged. Physical CC4 verification required.
+
+## v0.5.0 — original Mazda visual interface
+
+User-approved graphite/cyan/red design based on photographs of the owner's Mazda 3 BK. Native landscape navigation rail, full-screen overview, separate cabin and vehicle visualization. Clean compressed local artwork (no network or external media at runtime). All values come from the existing decoded readings; no simulated signals. The cabin shows the requested climate setpoint (AMB is excluded), fan speed, AUTO/A/C, source and direction, with smoothly animated vent, floor and windshield flows only while live telemetry and valid fan/airflow flags are present. Vehicle artwork is a static illustration; independent open door segments, hood and trunk are shown by a dynamic top-down schematic and status text. Missing group data is reset to unknown, not closed. A stopped stream is labeled as not updating; the cabin animation stops. The actual BLE state machine, commands and protocol decoder are unchanged from 0.4.2. The original data details, communication settings, journal and seven verified clock/BC buttons remain accessible. LCD configuration writes are intentionally deferred pending read/modify/write protocol validation, not simulated. UI needs physical testing at the user's CC4 viewport/density and vehicle telemetry.

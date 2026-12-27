@@ -1,0 +1,27 @@
+package ru.tac721991.pjcancc4
+
+/** Presentation-only state. Never sends commands or substitutes demonstration values. */
+internal class VisualTelemetry {
+    private val data = mutableMapOf<Protocol.Query, Protocol.Reading>()
+    var live = false
+    fun reading(query: Protocol.Query, value: Protocol.Reading) { data[query] = value }
+    fun unavailable(query: Protocol.Query) { data.remove(query) }
+    fun clear() { data.clear(); live = false }
+
+    val device get() = data[Protocol.Query.DEVICE] as? Protocol.Reading.Device
+    val movement get() = data[Protocol.Query.MOVEMENT] as? Protocol.Reading.Movement
+    val engine get() = data[Protocol.Query.ENGINE] as? Protocol.Reading.Engine
+    val fuel get() = data[Protocol.Query.FUEL] as? Protocol.Reading.Fuel
+    val climate get() = data[Protocol.Query.CLIMATE] as? Protocol.Reading.Climate
+    val doors get() = data[Protocol.Query.DOORS] as? Protocol.Reading.Doors
+    val sensors get() = data[Protocol.Query.SENSORS] as? Protocol.Reading.Sensors
+    val temperature get() = data[Protocol.Query.TEMPERATURE] as? Protocol.Reading.Temperature
+
+    val flowFan: Int get() = climate?.takeIf { live && it.on && it.fan in 1..7 }?.fan ?: 0
+    val setpoint: Double? get() = climate?.takeIf { it.on && !it.ambient }?.temperature
+    val opened: List<Pair<String, Boolean>>? get() = doors?.let {
+        listOf("Передняя левая" to it.frontLeft, "Передняя правая" to it.frontRight,
+            "Задняя левая" to it.rearLeft, "Задняя правая" to it.rearRight,
+            "Багажник" to it.trunk, "Капот" to it.bonnet)
+    }
+}

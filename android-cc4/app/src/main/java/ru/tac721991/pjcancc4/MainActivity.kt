@@ -41,7 +41,10 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
     private lateinit var board: LinearLayout
-    private lateinit var dashboard: DashboardView
+    private val visual = VisualTelemetry()
+    private lateinit var dashboard: OverviewArtView
+    private lateinit var climateView: ClimateArtView
+    private lateinit var vehicleView: VehicleArtView
     private lateinit var connection: LinearLayout
     private lateinit var connectionStatus: TextView
     private lateinit var savedText: TextView
@@ -49,7 +52,7 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var savedConnectButton: Button
     private lateinit var forgetButton: Button
     private lateinit var autoSwitch: Switch
-    private val pageButtons = mutableListOf<Button>()
+    private val pageButtons = linkedMapOf<Int, Button>()
     private var selectedPage = 0
     private val prefs by lazy { getSharedPreferences("pjcan_connection", MODE_PRIVATE) }
     private var savedAddress: String? = null
@@ -108,12 +111,12 @@ class MainActivity : Activity(), BleClient.Listener {
     private var active = false
     private var live = false
 
-    private val bg = Color.rgb(10, 17, 26)
-    private val panel = Color.rgb(22, 33, 47)
-    private val surface = Color.rgb(31, 47, 64)
-    private val muted = Color.rgb(164, 184, 201)
-    private val accent = Color.rgb(93, 224, 203)
-    private val amber = Color.rgb(255, 190, 100)
+    private val bg = AutomotiveColors.bg
+    private val panel = AutomotiveColors.panel
+    private val surface = AutomotiveColors.surface
+    private val muted = AutomotiveColors.muted
+    private val accent = AutomotiveColors.cyan
+    private val amber = AutomotiveColors.amber
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun text(value: String, size: Float, color: Int = Color.WHITE): TextView =
         TextView(this).apply { text = value; textSize = size; setTextColor(color); includeFontPadding = false }
@@ -159,28 +162,48 @@ class MainActivity : Activity(), BleClient.Listener {
         reconnect.enabled = prefs.getBoolean("auto_connect", true)
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        val root = column().apply {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(bg)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(5), dp(4), dp(6), dp(4))
         }
+        val rail = column().apply {
+            background = rounded(panel, 12)
+            setPadding(dp(5), dp(6), dp(5), dp(6))
+        }
+        val labels = listOf(0 to "Обзор", 5 to "Климат", 6 to "Авто", 1 to "Данные",
+            2 to "БК / часы", 3 to "Связь", 4 to "Журнал")
+        labels.forEach { (index, label) ->
+            val button = action(label) { showPage(index) }.apply {
+                setPadding(dp(2),dp(2),dp(2),dp(2))
+                gravity = Gravity.CENTER
+                minHeight = 0; minimumHeight = 0
+                fit(this, 9, 12)
+                compoundDrawablePadding = dp(2)
+            }
+            pageButtons[index] = button
+            rail.addView(button, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(4) })
+        }
+        root.addView(rail, LinearLayout.LayoutParams(dp(96), -1).apply { marginEnd = dp(6) })
+        val content = column()
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
-        head.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        status = text("Отключено", 13f, muted)
-        versionText = text("v0.4.2", 11f, muted)
+        val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 14f).apply { setTypeface(typeface, Typeface.BOLD) }
+        head.addView(fit(brand,10,14), LinearLayout.LayoutParams(0, -1, 1f))
+        status = text("Отключено", 12f, muted)
+        versionText = text("v0.5.0", 10f, muted)
         head.addView(status)
         head.addView(versionText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
-        root.addView(head, LinearLayout.LayoutParams(-1, dp(24)).apply { bottomMargin = dp(3) })
-
-        val labels = listOf("Обзор", "Данные", "БК / часы", "Связь", "Журнал")
-        labels.forEachIndexed { index, label -> pageButtons.add(action(label) { showPage(index) }) }
-        root.addView(buttonRow(*pageButtons.toTypedArray()), LinearLayout.LayoutParams(-1, dp(44)))
+        content.addView(head, LinearLayout.LayoutParams(-1, dp(25)))
         modeText = text("Данные ещё не получены", 12f, muted).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        root.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) })
+        content.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
         val body = FrameLayout(this)
-        dashboard = DashboardView(this)
+        dashboard = OverviewArtView(this, visual)
         body.addView(dashboard, FrameLayout.LayoutParams(-1, -1))
+        climateView = ClimateArtView(this, visual)
+        body.addView(climateView, FrameLayout.LayoutParams(-1, -1))
+        vehicleView = VehicleArtView(this, visual)
+        body.addView(vehicleView, FrameLayout.LayoutParams(-1, -1))
         board = column()
         // Four columns × two equally sized rows, constrained by the actual app viewport.
         val groups = listOf(
@@ -218,7 +241,8 @@ class MainActivity : Activity(), BleClient.Listener {
         }))
         body.addView(journal, FrameLayout.LayoutParams(-1, -1))
         journal.visibility = View.GONE
-        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        content.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(content, LinearLayout.LayoutParams(0, -1, 1f))
         setContentView(root)
         root.post {
             log("Размер окна: ${root.width}×${root.height}px; область вкладок: ${body.width}×${body.height}px; density=${resources.displayMetrics.density}; fontScale=${resources.configuration.fontScale}")
@@ -226,7 +250,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(if (savedAddress == null) 3 else 0)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.4.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.5.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -423,8 +447,15 @@ class MainActivity : Activity(), BleClient.Listener {
         parent.addView(c, LinearLayout.LayoutParams(0, -1, 1f).apply { if (parent.childCount > 0) marginStart = dp(5) })
     }
 
+    private fun refreshVisuals() {
+        if (::dashboard.isInitialized && dashboard.visibility == View.VISIBLE) dashboard.invalidate()
+        if (::climateView.isInitialized && climateView.visibility == View.VISIBLE) climateView.invalidate()
+        if (::vehicleView.isInitialized && vehicleView.visibility == View.VISIBLE) vehicleView.invalidate()
+    }
+
     private fun clearReadings() {
-        if (::dashboard.isInitialized) dashboard.clear()
+        visual.clear()
+        refreshVisuals()
         fullReadings.clear()
         detailDialog?.setMessage("Нет данных")
         for ((value, updated) in cards.values) {
@@ -496,13 +527,22 @@ class MainActivity : Activity(), BleClient.Listener {
         controls.visibility = if (page == 2) View.VISIBLE else View.GONE
         connection.visibility = if (page == 3) View.VISIBLE else View.GONE
         journal.visibility = if (page == 4) View.VISIBLE else View.GONE
-        pageButtons.forEachIndexed { i, b ->
-            b.backgroundTintList = ColorStateList.valueOf(if (page == i) accent else surface)
-            b.setTextColor(if (page == i) bg else Color.WHITE)
+        climateView.visibility = if (page == 5) View.VISIBLE else View.GONE
+        vehicleView.visibility = if (page == 6) View.VISIBLE else View.GONE
+        pageButtons.forEach { (i, b) ->
+            val selected = page == i
+            val tone = if (selected) accent else muted
+            b.backgroundTintList = null
+            b.background = rounded(if (selected) Color.rgb(20, 49, 56) else panel, 9).apply {
+                setStroke(dp(1), if (selected) accent else panel)
+            }
+            b.setTextColor(tone)
+            b.setCompoundDrawablesWithIntrinsicBounds(null, NavGlyph(i, dp(22), tone), null, null)
         }
         uiHandler.removeCallbacks(journalRefresh)
         journalRefreshPending = false
         if (page == 4) renderJournal()
+        refreshVisuals()
     }
 
     private fun startRead(continuous: Boolean, changePage: Boolean = true) {
@@ -627,7 +667,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.4.2"
+            versionText.text = "v0.5.0"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -658,6 +698,8 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun polling(active: Boolean, live: Boolean) {
         this.active = active
         this.live = live
+        visual.live = active && live
+        refreshVisuals()
         modeText.text = if (active) {
             if (live) "Наблюдение • запуск" else "Чтение снимка…"
         } else "Не обновляется • последние полученные данные (время в разделе «Данные»)"
@@ -672,7 +714,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.4.2"
+            versionText.text = "PJCAN $reading  ·  v0.5.0"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -683,7 +725,8 @@ class MainActivity : Activity(), BleClient.Listener {
                 stableRecorded = true
             }
         }
-        dashboard.reading(reading)
+        visual.reading(query, reading)
+        refreshVisuals()
         val (value, updated) = cards[query] ?: return
         val display = when (reading) {
             is Protocol.Reading.Device -> "Напряжение   ${positive(reading.voltage, "В")}\nПлата   ${reading.hardware}\nАктивация   ${if (reading.activated) "да" else "нет"}\nВремя работы   ${duration(reading.uptimeSeconds)}\nREVERSE   ${flag(reading.reverseOutput)}  •  AMP   ${flag(reading.ampOutput)}"
@@ -742,7 +785,8 @@ class MainActivity : Activity(), BleClient.Listener {
         if (query == Protocol.Query.VERSION) {
             versionText.text = "Версия PJCAN — $reason"; versionText.setTextColor(amber)
         }
-        dashboard.unavailable(query)
+        visual.unavailable(query)
+        refreshVisuals()
         fullReadings.remove(query)
         if (detailQuery == query) detailDialog?.setMessage(reason)
         cards[query]?.let { (value, updated) ->
