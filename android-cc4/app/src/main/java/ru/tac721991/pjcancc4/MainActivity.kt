@@ -109,7 +109,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("PJCAN • v0.3.0", 13f, muted))
+        head.addView(text("PJCAN • v0.3.1", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -184,7 +184,7 @@ class MainActivity : Activity(), BleClient.Listener {
         setContentView(root)
         state(BleClient.State.IDLE)
         onboardControls(false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.3.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.3.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 

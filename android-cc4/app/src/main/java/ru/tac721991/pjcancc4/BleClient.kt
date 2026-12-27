@@ -161,8 +161,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
             onboard = exchange.config
             listener.onboardResult("Модель PJCAN: ${if (onboard?.carModel == Protocol.MAZDA_3_BK) "Mazda 3 BK" else "ID ${onboard?.carModel}"}")
         } else {
-            log("БК ${button.title}: ответ 42 00 00 и GATT подтверждены")
-            listener.onboardResult("${button.title}: адаптер ответил. Проверь штатный дисплей.")
+            log("БК ${button.title}: запись GATT подтверждена; дополнительный ответ 42 не требуется")
+            listener.onboardResult("${button.title}: отправлено по BLE. Проверь штатный дисплей.")
             if (button.longPress) {
                 onboardCooldownUntil = SystemClock.elapsedRealtime() + 2000
                 handler.removeCallbacks(cooldownRefresh)
@@ -310,7 +310,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 exchange.acknowledgeWrite()
                 log("БК: запись GATT подтверждена")
                 if (exchange.complete) completeOnboard()
-                else armOnboardTimer(5000, "Нет ответа протокола БК после успешной записи GATT")
+                else armOnboardTimer(5000, "Нет ответа конфигурации БК после успешной записи GATT")
                 return@onGatt
             }
             if (state == State.STREAM_START || state == State.STREAM_STOP) {
@@ -593,6 +593,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 log("RX БК: ${Protocol.hex(data)}")
                 val exchange = onboardExchange
                 if (exchange != null && exchange.receive(data)) completeOnboard()
+                else if (Protocol.isOnboardAck(data)) log("БК: дополнительный ответ 42 (без привязки к кнопке)")
                 else log("БК: неожиданный или некорректный ответ")
                 return@onGatt
             }

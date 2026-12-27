@@ -155,12 +155,14 @@ class ProtocolTest {
         assertTrue(Protocol.isOnboardAck(byteArrayOf(0x42, 0, 0)))
     }
 
-    @Test fun onboardControlWaitsForWriteAndMatchingResponseInEitherOrder() {
+    @Test fun onboardActionDoesNotRequireProtocolAckButConfigDoes() {
         val ack = byteArrayOf(0x42, 0, 0)
         val firstWrite = Protocol.OnboardExchange(Protocol.OnboardButton.INFO)
-        firstWrite.acknowledgeWrite()
         assertFalse(firstWrite.complete)
         assertFalse(firstWrite.receive(choice(frame(Protocol.Query.DOORS, 1))))
+        firstWrite.acknowledgeWrite()
+        assertTrue(firstWrite.complete)
+        assertFalse(firstWrite.responseReceived)
         assertTrue(firstWrite.receive(ack))
         assertTrue(firstWrite.complete)
         assertFalse(firstWrite.receive(ack))
@@ -177,6 +179,13 @@ class ProtocolTest {
         config.acknowledgeWrite()
         assertTrue(config.complete)
         assertEquals(1, config.config!!.carModel)
+        val configWriteFirst = Protocol.OnboardExchange(null)
+        configWriteFirst.acknowledgeWrite()
+        assertFalse(configWriteFirst.complete)
+        assertFalse(configWriteFirst.receive(ack))
+        assertFalse(configWriteFirst.complete)
+        assertTrue(configWriteFirst.receive(data))
+        assertTrue(configWriteFirst.complete)
     }
 
 }

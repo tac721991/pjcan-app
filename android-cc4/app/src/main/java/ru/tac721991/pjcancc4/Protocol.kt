@@ -43,7 +43,7 @@ object Protocol {
     }
     fun isOnboardAck(data: ByteArray): Boolean = data.contentEquals(byteArrayOf(ONBOARD_ACTION_ID.toByte(), 0, 0))
 
-    /** Independent of unsolicited ChoiceValue frames. Both GATT and matching protocol reply are required. */
+    /** Independent of unsolicited telemetry. Configuration needs a reply; button writes complete on GATT. */
     class OnboardExchange(val button: OnboardButton?) {
         val data: ByteArray get() = button?.let(::onboardAction) ?: onboardConfigRequest()
         var writeConfirmed = false
@@ -52,7 +52,7 @@ object Protocol {
             private set
         var config: OnboardConfig? = null
             private set
-        val complete: Boolean get() = writeConfirmed && responseReceived
+        val complete: Boolean get() = writeConfirmed && (button != null || responseReceived)
         fun acknowledgeWrite() { writeConfirmed = true }
         fun receive(data: ByteArray): Boolean {
             if (responseReceived) return false
