@@ -126,7 +126,12 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private fun lightWritten(status:Int){
         if(lightStage==null || lightStage==LightStage.MTU)return
         if(status!=BluetoothGatt.GATT_SUCCESS){closeNow("CAN: GATT отклонил запрос ($status)");return}
-        lightWriteAck=true;completeLight()
+        lightWriteAck=true
+        // Official PJ41 scanner start/stop use the BLE write result, not a required
+        // 07 notification (the model has no response payload). For 06, require
+        // both GATT acknowledgement and a fully decoded value.
+        if(lightStage==LightStage.START || lightStage==LightStage.STOP)lightReply=true
+        completeLight()
     }
     private fun lightReceived(bytes:ByteArray){
         if(lightReply)return
