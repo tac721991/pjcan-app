@@ -257,7 +257,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.6.2",12f,muted),10,12,2)
+        versionText = fit(text("v0.6.3",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
@@ -313,7 +313,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(6)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.6.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.6.3, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -819,7 +819,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.6.2"
+            versionText.text = "v0.6.3"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -867,7 +867,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.6.2"
+            versionText.text = "PJCAN $reading  ·  v0.6.3"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -1017,3 +1017,4 @@ class MainActivity : Activity(), BleClient.Listener {
         super.onDestroy()
     }
 }
+

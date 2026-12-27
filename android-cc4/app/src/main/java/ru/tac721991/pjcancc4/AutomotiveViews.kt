@@ -98,6 +98,8 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
     private val car=asset("mazda_states.jpg")
     private val overheadClosed=asset("mazda_overhead_closed.png")
     private val overheadOpen=asset("mazda_overhead_open.png")
+    private var shownRpm:Float?=null
+    private var rpmFrameTime=0L
     init {contentDescription="Автомобиль: скорость, обороты, двери, багажник, ремни, повороты и параметры поездки"}
     override fun drawPage(c:Canvas){
         val movement=model.movement;val engine=model.engine;val device=model.device;val fuel=model.fuel;val sensors=model.sensors;val doors=model.doors
@@ -121,7 +123,7 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         text(c,"км/ч",985f,59f,14f,muted,false,130f,Paint.Align.RIGHT)
         fade(c,649f,62f,1f,H-72f,Color.rgb(49,62,66),Color.TRANSPARENT,true)
         val rightX=664f;val rightEnd=986f
-        val rpmSpace=54f
+        val rpmSpace=62f
         val rowHeight=((H-420f)*.13f+27f).coerceIn(27f,40f)
         val rowsTop=H-rpmSpace-rowHeight*6f-6f
         val topY=64f;val topH=(rowsTop-topY-7f).coerceAtLeast(92f)
@@ -155,8 +157,7 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             text(c,shown,rightEnd,y+6.5f,19f,bright,false,150f,Paint.Align.RIGHT)
             separator(c,rightX,y+rowHeight/2,rightEnd-rightX)
         }
-        text(c,engine?.rpm?.toString()?:"—",rightEnd,H-18f,43f,bright,true,290f,Paint.Align.RIGHT)
-        text(c,"об/мин",rightEnd,H-3f,13f,muted,false,125f,Paint.Align.RIGHT)
+        drawTachometer(c,rightX,rightEnd,engine?.rpm?.takeIf{model.live && it>=0})
         separator(c,18f,H-43f,608f)
         val signals=listOf(Triple(AutoGlyph.POWER,"ACC",sensors?.acc),Triple(AutoGlyph.ENGINE,"ДВС",engine?.running),
             Triple(AutoGlyph.BRAKE,"Ручник",sensors?.handbrake),Triple(AutoGlyph.REVERSE,"R",sensors?.reverse))
@@ -168,6 +169,45 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             if(active==null)text(c,"—",x+105f,H-16f,12f,muted)
         }
         if(doors==null)text(c,"Состояние дверей —",20f,H-51f,12f,muted)
+    }
+
+    /** Compact linear RPM gauge. Numeric value is real; only the fill is eased. */
+    private fun drawTachometer(c:Canvas,left:Float,right:Float,rpm:Int?){
+        val now=SystemClock.elapsedRealtime()
+        val target=rpm?.toFloat()
+        val current=shownRpm
+        val dt=if(rpmFrameTime==0L || now-rpmFrameTime>600) .25f else ((now-rpmFrameTime)/1000f).coerceIn(.001f,.25f)
+        rpmFrameTime=now
+        shownRpm=when{
+            target==null->null
+            current==null->target
+            abs(target-current)<3f->target
+            else->current+(target-current)*(1f-exp(-dt/.105f))
+        }
+        text(c,rpm?.toString()?:"—",right-62f,H-29f,37f,bright,true,225f,Paint.Align.RIGHT)
+        text(c,"об/мин",right,H-29f,13f,muted,false,59f,Paint.Align.RIGHT)
+        val y=H-16f
+        val start=left+4f;val end=right-4f
+        val width=end-start
+        // Neutral upper range: no guessed engine-specific redline.
+        box(c,start,y-3f,width,6f,Color.rgb(48,60,65),3f)
+        val f=TachometerScale.fraction(shownRpm)
+        if(f!=null && f>0f){
+            val tip=start+width*f
+            c.save();c.clipRect(start,y-10f,tip,y+10f)
+            p.reset();p.isAntiAlias=true
+            p.shader=LinearGradient(start,y,end,y,Color.rgb(57,133,153),Color.rgb(156,231,238),Shader.TileMode.CLAMP)
+            c.drawRoundRect(start,y-3f,end,y+3f,3f,3f,p)
+            p.shader=null;c.restore()
+            bloom(c,tip,y,10f,9f,cyan,86)
+            box(c,tip-1.5f,y-4f,3f,8f,Color.rgb(208,244,247),1.5f)
+        }
+        for(i in 0..8){
+            val x=start+width*i/8f
+            line(c,x,y+5f,x,y+if(i%2==0)9f else 7f,edge,.9f)
+            if(i%2==0)text(c,(i*1000).toString(),x,H-1f,9f,muted,false,37f,Paint.Align.CENTER)
+        }
+        if(target!=null && shownRpm?.let{abs(it-target)>3f}==true && isShown)postInvalidateDelayed(16L)
     }
 
     private fun beltColor(status:BeltStatus)=when(status){
@@ -212,6 +252,14 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         }
     }
 
+    private fun turnLens(c:Canvas,x:Float,y:Float,rx:Float,ry:Float,angle:Float=-12f){
+        // A soft amber halo outside the lamp, plus the existing localized optical core.
+        val glow=Color.rgb(255,164,52)
+        bloom(c,x,y,rx*5.8f,ry*5.0f,glow,76,angle)
+        bloom(c,x,y,rx*3.8f,ry*3.4f,amber,117,angle)
+        lens(c,x,y,rx,ry,amber,false,angle)
+    }
+
     private fun drawHeroLighting(c:Canvas,r:RectF,l:VehicleLamps){
         fun x(t:Float)=r.left+r.width()*t
         fun y(t:Float)=r.top+r.height()*t
@@ -237,10 +285,10 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             bloom(c,x(.135f),y(.511f),9f*k,8f*k,white,116)
         }
         if(l.left==true){
-            lens(c,x(.355f),y(.577f),6.3f*k,3.8f*k,amber)
-            lens(c,x(.916f),y(.344f),3.0f*k,5.9f*k,amber,false,-25f)
+            turnLens(c,x(.355f),y(.577f),6.3f*k,3.8f*k)
+            turnLens(c,x(.916f),y(.344f),3.0f*k,5.9f*k,-25f)
         }
-        if(l.right==true)lens(c,x(.132f),y(.516f),2.1f*k,5.1f*k,amber,false,26f)
+        if(l.right==true)turnLens(c,x(.132f),y(.516f),2.1f*k,5.1f*k,26f)
         // Rear lamp is partly hidden in the three-quarter front view.
         if(l.reverse==true)bloom(c,x(.920f),y(.353f),5f*k,5f*k,white,180,25f)
     }
@@ -257,12 +305,12 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
             }
         }
         if(l.left==true){
-            lens(c,x(.284f),y(.108f),2.6f*k,3.3f*k,amber,false,28f)
-            lens(c,x(.278f),y(.910f),2.6f*k,4f*k,amber,false,-30f)
+            turnLens(c,x(.284f),y(.108f),2.6f*k,3.3f*k,28f)
+            turnLens(c,x(.278f),y(.910f),2.6f*k,4f*k,-30f)
         }
         if(l.right==true){
-            lens(c,x(.716f),y(.108f),2.6f*k,3.3f*k,amber,false,-28f)
-            lens(c,x(.722f),y(.910f),2.6f*k,4f*k,amber,false,30f)
+            turnLens(c,x(.716f),y(.108f),2.6f*k,3.3f*k,-28f)
+            turnLens(c,x(.722f),y(.910f),2.6f*k,4f*k,30f)
         }
         if(l.reverse==true)for(t in listOf(.32f,.68f)){
             lens(c,x(t),y(.937f),2.7f*k,1.9f*k,white)
@@ -286,21 +334,42 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
 }
 
 internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveView(context,model){
-    private val cabin=softCabin(asset("cabin.jpg"))
+    private val cabin=asset("cabin.jpg")
     private val air=AirflowRenderer()
-    // Feather once at load time; the 30 fps animation does not allocate a photo-sized layer.
-    private fun softCabin(source:Bitmap):Bitmap{
-        val result=Bitmap.createBitmap(source.width,source.height,Bitmap.Config.ARGB_8888)
-        val canvas=Canvas(result)
-        val maskPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(source,0f,0f,maskPaint)
-        val w=source.width.toFloat();val h=source.height.toFloat()
-        val mask=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE)
-        maskPaint.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        maskPaint.shader=LinearGradient(0f,0f,w,0f,mask,floatArrayOf(0f,.115f,1f),Shader.TileMode.CLAMP)
-        canvas.drawRect(0f,0f,w,h,maskPaint)
-        source.recycle()
-        return result
+    private var cabinSurface:Bitmap?=null
+    private var cabinHeight=-1
+    private var cabinArt=RectF()
+    // Cache the mask in viewport coordinates. Cropping must never remove the feather.
+    // Only rebuilt when geometry changes; animation paints the small airflow meshes.
+    private fun cabinLayout(footer:Float):RectF{
+        val height=ceil(footer).toInt()
+        if(cabinHeight==height && cabinSurface!=null)return cabinArt
+        val g=CabinLayout.fit(footer,cabin.width,cabin.height)
+        val r=RectF(g.left,g.top,g.right,g.bottom)
+        val layer=Bitmap.createBitmap(1000,height,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(layer)
+        val mask=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(cabin,null,r,mask)
+        mask.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        // Alpha, not a blue vignette: artwork merges into the existing graphite surface.
+        val colors=intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.WHITE,Color.TRANSPARENT)
+        val l=max(153f,r.left);val rr=min(1000f,r.right)
+        val t=max(0f,r.top);val bb=min(footer,r.bottom)
+        canvas.save();canvas.clipRect(l,t,rr,bb)
+        mask.shader=LinearGradient(l,t,rr,t,colors,floatArrayOf(0f,.13f,.955f,1f),Shader.TileMode.CLAMP)
+        canvas.drawRect(l,t,rr,bb,mask)
+        mask.shader=LinearGradient(l,t,l,bb,colors,floatArrayOf(0f,.045f,.86f,1f),Shader.TileMode.CLAMP)
+        canvas.drawRect(l,t,rr,bb,mask)
+        canvas.restore()
+        // Erase any pixels outside the visible mask region (including cropped source edges).
+        mask.shader=null;mask.xfermode=PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        canvas.drawRect(0f,0f,l,footer,mask)
+        canvas.drawRect(rr,0f,1000f,footer,mask)
+        canvas.drawRect(l,0f,rr,t,mask)
+        canvas.drawRect(l,bb,rr,height.toFloat(),mask)
+        cabinSurface?.recycle()
+        cabinSurface=layer;cabinHeight=height;cabinArt=r
+        return r
     }
     private val flowAmounts=FloatArray(3)
     private var animatedFan=0f
@@ -310,19 +379,13 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
     override fun drawPage(c:Canvas){
         val cl=model.climate
         val footer=H-62f
-        val imageFrame=RectF(181f,0f,1000f,footer-3f)
-        // Real aspect ratio; some dark space above the dashboard for the windscreen airflow.
-        val cabinFrame=RectF(181f,16f,1000f,footer)
-        // The studio glow belongs to the readouts only. All other space is graphite.
-        box(c,220f,0f,780f,footer,Color.rgb(10,13,17))
-        fade(c,180f,0f,40f,footer,Color.TRANSPARENT,Color.rgb(10,13,17))
-        val scale=max(cabinFrame.width()/cabin.width,cabinFrame.height()/cabin.height)
-            .coerceAtMost(cabinFrame.width()/cabin.width*1.34f)
-        val cw=cabin.width*scale;val ch=cabin.height*scale
-        val r=RectF(cabinFrame.centerX()-cw/2,cabinFrame.centerY()-ch/2,
-            cabinFrame.centerX()+cw/2,cabinFrame.centerY()+ch/2)
-        c.save();c.clipRect(imageFrame);p.reset();p.isAntiAlias=true;p.isFilterBitmap=true
-        c.drawBitmap(cabin,null,r,p);c.restore()
+        val imageFrame=RectF(165f,0f,1000f,footer)
+        // Dark, integrated graphite on the cabin side; the original studio accent stays left.
+        fade(c,137f,0f,130f,footer,Color.TRANSPARENT,Color.rgb(10,13,17))
+        box(c,267f,0f,733f,footer,Color.rgb(10,13,17))
+        val r=cabinLayout(footer)
+        p.reset();p.isAntiAlias=true;p.isFilterBitmap=true
+        cabinSurface?.let{c.drawBitmap(it,null,RectF(0f,0f,1000f,it.height.toFloat()),p)}
         val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
         val fan=model.flowFan
         val tint=AirflowPalette.color(model.setpointCelsius)
@@ -361,12 +424,13 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
             air.draw(c,r,a,b,q,e,u,v,ex,ey,initial,end,animatedTint,flowAmounts[mode],animatedFan,seconds,offset)
         }
         // Windshield: broad low-profile fan following the glass, not detached cones.
-        flow(2,.29f,.095f,.28f,.062f,.247f,.025f,.216f,-.032f,.13f,.19f,.2)
-        flow(2,.505f,.080f,.505f,.05f,.505f,.005f,.505f,-.045f,.21f,.27f,.4)
-        flow(2,.714f,.095f,.721f,.062f,.751f,.025f,.786f,-.032f,.13f,.19f,.6)
+        flow(2,.29f,.083f,.285f,.048f,.265f,.005f,.242f,-.058f,.14f,.21f,.2)
+        flow(2,.505f,.067f,.505f,.031f,.505f,-.015f,.505f,-.075f,.21f,.28f,.4)
+        flow(2,.714f,.083f,.719f,.048f,.739f,.005f,.762f,-.058f,.14f,.21f,.6)
         // Feet: wide under-dash outlets, aligned with the middle of each seat/footwell.
-        flow(1,.304f,.633f,.305f,.72f,.295f,.83f,.282f,.94f,.133f,.15f,.18)
-        flow(1,.739f,.633f,.741f,.72f,.747f,.83f,.757f,.94f,.133f,.15f,.56)
+        // Steering wheel ends at y≈.66; the visible driver stream starts beneath it.
+        flow(1,.295f,CabinLayout.DRIVER_FEET_Y,.294f,.754f,.286f,.83f,.278f,.958f,.12f,.175f,.18)
+        flow(1,.739f,.661f,.739f,.746f,.747f,.83f,.757f,.958f,.13f,.175f,.56)
         // Face: each stream starts across the width of its actual grille.
         flow(0,.168f,.229f,.168f,.36f,.205f,.44f,.24f,.68f,.052f,.13f,.0)
         flow(0,.471f,.201f,.471f,.35f,.392f,.45f,.34f,.70f,.060f,.15f,.12)
@@ -430,3 +494,4 @@ internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveV
         }
     }
 }
+

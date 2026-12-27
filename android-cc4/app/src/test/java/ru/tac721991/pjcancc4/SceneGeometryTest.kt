@@ -33,4 +33,24 @@ class SceneGeometryTest {
         state.reading(Protocol.Query.CLIMATE,f.copy(fahrenheit=false,celsius=true,temperature=22.0))
         assertEquals(22.0,state.setpointCelsius!!,0.001)
     }
+    @Test fun cabinRetainsAllVentAnchorsAndWheelClearance(){
+        for(footer in listOf(358f,390f,438f,498f)){
+            val r=CabinLayout.fit(footer,2006,784)
+            val w=r.right-r.left;val h=r.bottom-r.top
+            assertEquals(2006f/784f,w/h,.001f)
+            assertTrue(r.left+.168f*w>165f)
+            assertTrue(r.left+.831f*w<1000f)
+            assertTrue(r.top+.95f*h<=footer+.01f)
+        }
+        assertTrue(CabinLayout.DRIVER_FEET_Y>.67f)
+    }
+    @Test fun tachometerClampsOnlyTheVisualScale(){
+        assertEquals(0f,TachometerScale.fraction(0f)!!,.0001f)
+        assertEquals(.1f,TachometerScale.fraction(800f)!!,.0001f)
+        assertEquals(.5f,TachometerScale.fraction(4000f)!!,.0001f)
+        assertEquals(1f,TachometerScale.fraction(9000f)!!,.0001f)
+        assertNull(TachometerScale.fraction(null))
+        assertNull(TachometerScale.fraction(-1f))
+        assertNull(TachometerScale.fraction(Float.NaN))
+    }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "ru.tac721991.pjcancc4"
         minSdk = 23
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.6.2"
+        versionCode = 17
+        versionName = "0.6.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -21,3 +21,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies { testImplementation("junit:junit:4.13.2") }
+

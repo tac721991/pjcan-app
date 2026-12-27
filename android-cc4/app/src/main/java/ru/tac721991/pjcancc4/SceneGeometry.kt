@@ -35,3 +35,27 @@ internal object AirflowPalette {
         return 0xff000000.toInt() or (component(16) shl 16) or (component(8) shl 8) or component(0)
     }
 }
+
+
+/** Artwork placement is uniform and keeps the four vent anchors in view. */
+internal data class CabinLayout(val left:Float,val top:Float,val right:Float,val bottom:Float){
+    companion object{
+        const val DRIVER_FEET_Y=.695f
+        fun fit(footer:Float,bitmapWidth:Int,bitmapHeight:Int):CabinLayout{
+            val left=153f;val right=1000f
+            val room=right-left
+            val scale=maxOf(room/bitmapWidth,(footer-24f)/bitmapHeight)
+                .coerceAtMost(room/bitmapWidth*1.22f)
+            val w=bitmapWidth*scale;val h=bitmapHeight*scale
+            val x=(left+right-w)/2f
+            val y=12f+(footer-24f-h)/2f
+            return CabinLayout(x,y,x+w,y+h)
+        }
+    }
+}
+
+/** Display scale only, not a vehicle-specific redline. */
+internal object TachometerScale{
+    const val MAX_RPM=8000f
+    fun fraction(rpm:Float?):Float?=rpm?.takeIf{it.isFinite() && it>=0f}?.let{(it/MAX_RPM).coerceIn(0f,1f)}
+}
