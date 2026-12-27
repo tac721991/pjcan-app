@@ -13,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -39,6 +41,12 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var journal: LinearLayout
     private val devices = LinkedHashMap<String, Button>()
     private val entries = ArrayDeque<String>()
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var journalRefreshPending = false
+    private val journalRefresh = Runnable {
+        journalRefreshPending = false
+        if (::journal.isInitialized && journal.visibility == View.VISIBLE) renderJournal()
+    }
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
     private val shortClock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     private val cards = mutableMapOf<Protocol.Query, Pair<TextView, TextView>>()
@@ -94,7 +102,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("Телеметрия  •  v0.2.0", 13f, muted))
+        head.addView(text("Телеметрия  •  v0.2.1", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -163,7 +171,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(7) })
         setContentView(root)
         state(BleClient.State.IDLE)
-        log("PJCAN CC4 0.2.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.2.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -190,7 +198,9 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun showJournal(show: Boolean) {
         board.visibility = if (show) View.GONE else View.VISIBLE
         journal.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        uiHandler.removeCallbacks(journalRefresh)
+        journalRefreshPending = false
+        if (show) renderJournal()
     }
 
     private fun startRead(continuous: Boolean) {
@@ -253,8 +263,21 @@ class MainActivity : Activity(), BleClient.Listener {
             BleClient.State.SUBSCRIBING -> "Подписка Notify…"
             BleClient.State.READY -> "Подключено • готово"
             BleClient.State.QUERYING -> "Подключено • обмен"
+            BleClient.State.STREAM_START -> "Запуск потока…"
+            BleClient.State.STREAMING -> "Подключено • поток"
+            BleClient.State.STREAM_STOP -> "Остановка потока…"
         }
-        status.setTextColor(if (state == BleClient.State.READY || state == BleClient.State.QUERYING) accent else muted)
+        status.setTextColor(if (state == BleClient.State.READY || state == BleClient.State.QUERYING ||
+            state == BleClient.State.STREAMING) accent else muted)
+        if (active && live) {
+            val mode = when (state) {
+                BleClient.State.STREAMING -> "Поток PJCAN • запрошено 500 мс"
+                BleClient.State.STREAM_START -> "Запуск циклического потока…"
+                BleClient.State.STREAM_STOP -> "Остановка потока…"
+                else -> "Наблюдение • запрос данных"
+            }
+            if (modeText.text.toString() != mode) modeText.text = mode
+        }
         if (state == BleClient.State.IDLE) {
             versionText.text = "Версия PJCAN  —"
             versionText.setTextColor(muted)
@@ -270,7 +293,7 @@ class MainActivity : Activity(), BleClient.Listener {
         disconnectButton.isEnabled = currentState != BleClient.State.IDLE
         queryButton.isEnabled = ready && !active
         snapshotButton.isEnabled = ready && !active
-        liveButton.isEnabled = active || ready
+        liveButton.isEnabled = (active && currentState != BleClient.State.STREAM_STOP) || ready
         liveButton.text = if (active) "Остановить чтение" else "Наблюдение"
     }
 
@@ -278,7 +301,7 @@ class MainActivity : Activity(), BleClient.Listener {
         this.active = active
         this.live = live
         modeText.text = if (active) {
-            if (live) "Наблюдение • обновление групп по очереди" else "Чтение снимка…"
+            if (live) "Наблюдение • запуск" else "Чтение снимка…"
         } else "Чтение завершено / остановлено • время ответа в карточках"
         updateButtons()
     }
@@ -295,7 +318,7 @@ class MainActivity : Activity(), BleClient.Listener {
             return
         }
         val (value, updated) = cards[query] ?: return
-        value.text = when (reading) {
+        val display = when (reading) {
             is Protocol.Reading.Device -> "Напряжение   ${positive(reading.voltage, "В")}\nПлата   ${reading.hardware}\nАктивация   ${if (reading.activated) "да" else "нет"}\nВремя работы   ${duration(reading.uptimeSeconds)}\nREVERSE   ${flag(reading.reverseOutput)}  •  AMP   ${flag(reading.ampOutput)}"
             is Protocol.Reading.Engine -> buildString {
                 append("${reading.rpm} об/мин  •  ${if (reading.running) "работает" else "остановлен"}\n")
@@ -331,8 +354,11 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         val warning = reading is Protocol.Reading.Doors && (reading.frontLeft || reading.frontRight ||
             reading.rearLeft || reading.rearRight || reading.trunk || reading.bonnet)
-        value.setTextColor(if (warning) amber else accent)
-        updated.text = "Ответ ${shortClock.format(Date())}"
+        if (value.text.toString() != display) value.text = display
+        val color = if (warning) amber else accent
+        if (value.currentTextColor != color) value.setTextColor(color)
+        val stamp = "Ответ ${shortClock.format(Date())}"
+        if (updated.text.toString() != stamp) updated.text = stamp
     }
 
     override fun unavailable(query: Protocol.Query, reason: String) {
@@ -347,9 +373,15 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun log(message: String) {
         entries.addLast("${clock.format(Date())}  $message")
         while (entries.size > 700) entries.removeFirst()
-        if (!::logText.isInitialized) return
+        // Keep full diagnostics in the bounded buffer; don't lay out the invisible journal.
+        if (!::journal.isInitialized || journal.visibility != View.VISIBLE || journalRefreshPending) return
+        journalRefreshPending = true
+        uiHandler.postDelayed(journalRefresh, 750)
+    }
+
+    private fun renderJournal() {
         logText.text = entries.joinToString("\n")
-        if (journal.visibility == View.VISIBLE) logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        // No forced scrolling for each sample; users can inspect older lines.
     }
 
     private fun copyLog() {
@@ -365,6 +397,7 @@ class MainActivity : Activity(), BleClient.Listener {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacks(journalRefresh)
         if (::client.isInitialized) client.disconnect()
         super.onDestroy()
     }

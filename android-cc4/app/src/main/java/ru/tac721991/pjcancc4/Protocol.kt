@@ -2,7 +2,7 @@ package ru.tac721991.pjcancc4
 
 import java.util.UUID
 
-/** PJCAN diagnostic and telemetry requests only. Every request has zero payload. */
+/** PJCAN diagnostic and telemetry requests only. Direct reads have zero payload; 0x10 controls read-only periodic telemetry. */
 object Protocol {
     val SERVICE: UUID = UUID.fromString("cc9e7b30-9834-488f-b762-aa62f5022dd4")
     val CHARACTERISTIC: UUID = UUID.fromString("cc9e7b31-9834-488f-b762-aa62f5022dd4")
@@ -25,7 +25,37 @@ object Protocol {
 
     fun request(query: Query): ByteArray = byteArrayOf(query.id.toByte(), 0, 0)
     fun versionRequest(): ByteArray = request(Query.VERSION)
-    fun hex(bytes: ByteArray): String = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xff) }
+    fun hex(bytes: ByteArray): String = buildString(bytes.size * 3) {
+        val digits = "0123456789ABCDEF"
+        for ((i, byte) in bytes.withIndex()) {
+            if (i > 0) append(' ')
+            val n = byte.toInt() and 0xff
+            append(digits[n shr 4]); append(digits[n and 15])
+        }
+    }
+
+    /** Same read-only 500 ms ChoiceValue loop as the published 4.2 web client. */
+    const val CHOICE_ID = 0x10
+    fun streamStart(): ByteArray =
+        byteArrayOf(CHOICE_ID.toByte(), (telemetryQueries.size + 1).toByte(), 0, 2) +
+            telemetryQueries.map { it.id.toByte() }.toByteArray()
+    fun streamStop(): ByteArray = byteArrayOf(CHOICE_ID.toByte(), 1, 0, 0)
+
+    /** Parse nested, length-prefixed frames without allowing unexpected command IDs. */
+    fun decodeChoice(bytes: ByteArray): Map<Query, Reading>? {
+        if (bytes.size < 3 || bytes.u8(0) != CHOICE_ID || bytes.u16(1) != bytes.size - 3) return null
+        val result = linkedMapOf<Query, Reading>()
+        var offset = 3
+        while (offset < bytes.size) {
+            if (bytes.size - offset < 3) return null
+            val query = telemetryQueries.find { it.id == bytes.u8(offset) } ?: return null
+            val end = offset + 3 + bytes.u16(offset + 1)
+            if (end > bytes.size || query in result) return null
+            result[query] = decode(query, bytes.copyOfRange(offset, end)) ?: return null
+            offset = end
+        }
+        return result
+    }
 
     private fun ByteArray.u8(i: Int) = this[i].toInt() and 0xff
     private fun ByteArray.u16(i: Int) = u8(i) or (u8(i + 1) shl 8)

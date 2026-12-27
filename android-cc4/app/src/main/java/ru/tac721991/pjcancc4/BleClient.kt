@@ -25,7 +25,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun polling(active: Boolean, live: Boolean)
     }
 
-    enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, READY, QUERYING }
+    enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
     private val handler = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var currentGatt: BluetoothGatt? = null
@@ -43,6 +43,16 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private val timedOut = mutableSetOf<Protocol.Query>()
     private var batch = false
     private var live = false
+    private var mtuSize = 23
+    private var streamingFallback = false
+    private var streamAck = false
+    private var streamSeen = false
+    private var stopRequested = false
+    private var fallbackAfterStop = false
+    private var disconnectAfterStop: String? = null
+    private var streamStartedAt = 0L
+    private var lastPacketAt = 0L
+    private val lastSeen = mutableMapOf<Protocol.Query, Long>()
     private val nextQuery = Runnable { advanceBatch() }
     private fun log(msg: String) = listener.log(msg)
     private fun setState(value: State) { state = value; listener.state(value) }
@@ -105,6 +115,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (state != State.IDLE) return
         try {
             characteristic = null
+            mtuSize = 23
             setState(State.CONNECTING)
             log("GATT: connectGatt, LE")
             currentGatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
@@ -124,7 +135,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = onGatt(gatt) {
             log("onConnectionStateChange: status=$status, state=$newState")
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                disconnect("Соединение завершено, status=$status")
+                closeNow("Соединение завершено, status=$status")
             } else if (newState == BluetoothProfile.STATE_CONNECTED && state == State.CONNECTING) {
                 setState(State.DISCOVERING)
                 check(gatt.discoverServices()) { "discoverServices не запущен" }
@@ -156,6 +167,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = onGatt(gatt) {
             log("onMtuChanged: mtu=$mtu, status=$status")
+            if (status == BluetoothGatt.GATT_SUCCESS) mtuSize = mtu
             if (state == State.MTU) subscribe(gatt)
         }
 
@@ -171,7 +183,20 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = onGatt(gatt) {
             log("onCharacteristicWrite: ${ch.uuid}, status=$status")
-            if (state != State.QUERYING || ch.uuid != Protocol.CHARACTERISTIC) return@onGatt
+            if (ch.uuid != Protocol.CHARACTERISTIC) return@onGatt
+            if (state == State.STREAM_START || state == State.STREAM_STOP) {
+                check(status == BluetoothGatt.GATT_SUCCESS) { "ChoiceValue отклонён: $status" }
+                if (state == State.STREAM_STOP) {
+                    finishStreamStop()
+                } else {
+                    streamAck = true
+                    if (stopRequested) sendStreamStop()
+                    else if (streamSeen) enterStream()
+                    else timeout(3_000) { streamFailed("Нет пакетов ChoiceValue") }
+                }
+                return@onGatt
+            }
+            if (state != State.QUERYING) return@onGatt
             check(status == BluetoothGatt.GATT_SUCCESS) { "Запрос отклонён: $status" }
             writeConfirmed = true
             log("TX подтверждён: ${SystemClock.elapsedRealtime() - sentAt} мс")
@@ -213,7 +238,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (state == State.READY && !batch) send(Protocol.Query.VERSION)
     }
 
-    /** Explicit foreground read-only snapshot or periodic polling. */
+    /** Explicit foreground read-only snapshot or adapter-side periodic stream. */
     fun startTelemetry(continuous: Boolean) {
         if (state != State.READY || batch) return
         if (version != null && version?.supported != true) {
@@ -222,26 +247,48 @@ class BleClient(private val context: Context, private val listener: Listener) {
         }
         queue.clear()
         if (version == null) queue.addLast(Protocol.Query.VERSION)
-        queue.addAll(Protocol.telemetryQueries)
+        // Largest known aggregate is under 100 bytes. Reserve room for ATT overhead.
+        streamingFallback = continuous && mtuSize < 110
+        if (continuous && !streamingFallback) queue.addLast(Protocol.Query.DEVICE)
+        else queue.addAll(Protocol.telemetryQueries)
         batch = true
         live = continuous
         listener.polling(true, live)
         log(if (live) "Начато наблюдение (только чтение)" else "Чтение снимка телеметрии")
+        if (streamingFallback) log("MTU мал для ChoiceValue; последовательное чтение")
         advanceBatch()
     }
 
     fun stopTelemetry(reason: String = "Чтение остановлено") {
         handler.removeCallbacks(nextQuery)
         queue.clear()
-        if (!batch) return
-        batch = false
-        live = false
-        log(reason)
-        listener.polling(false, false)
+        if (state == State.STREAM_START || state == State.STREAMING || state == State.STREAM_STOP) {
+            fallbackAfterStop = false
+            stopRequested = true
+            log(reason)
+            if (state == State.STREAMING || (state == State.STREAM_START && streamAck)) sendStreamStop()
+            return
+        }
+        finishBatch(reason)
+    }
+
+    private fun finishBatch(reason: String) {
+        handler.removeCallbacks(nextQuery)
+        queue.clear()
+        if (batch) {
+            batch = false
+            live = false
+            log(reason)
+            listener.polling(false, false)
+        }
     }
 
     private fun advanceBatch() {
         if (!batch || state != State.READY) return
+        if (queue.isEmpty() && live && !streamingFallback) {
+            startStream()
+            return
+        }
         if (queue.isEmpty() && live) {
             queue.addAll(Protocol.telemetryQueries.filterNot { it in timedOut })
         }
@@ -250,7 +297,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             if (query in timedOut) {
                 listener.unavailable(query, "Нет ответа; повтор после переподключения")
                 if (query == Protocol.Query.VERSION || query == Protocol.Query.DEVICE) {
-                    stopTelemetry("Нет обязательного ответа")
+                    finishBatch("Нет обязательного ответа")
                     return
                 }
                 continue
@@ -258,11 +305,112 @@ class BleClient(private val context: Context, private val listener: Listener) {
             send(query)
             return
         }
-        stopTelemetry("Снимок завершён")
+        finishBatch("Снимок завершён")
     }
 
     private fun scheduleNext() {
-        if (batch) handler.postDelayed(nextQuery, if (queue.isEmpty()) 1000 else 250)
+        if (batch) handler.postDelayed(nextQuery, if (live) 50 else 100)
+    }
+
+    private fun startStream() {
+        try {
+            streamAck = false
+            streamSeen = false
+            stopRequested = false
+            fallbackAfterStop = false
+            lastSeen.clear()
+            streamStartedAt = SystemClock.elapsedRealtime()
+            lastPacketAt = 0L
+            setState(State.STREAM_START)
+            streamWrite(Protocol.streamStart())
+            timeout(8_000) { fail("Таймаут записи ChoiceValue start") }
+        } catch (e: Exception) { fail("Ошибка запуска потока: $e") }
+    }
+
+    private fun streamWrite(data: ByteArray) {
+        val gatt = currentGatt ?: error("Нет соединения")
+        val ch = characteristic ?: error("Нет характеристики")
+        log("TX ChoiceValue: ${Protocol.hex(data)}")
+        val started = if (Build.VERSION.SDK_INT >= 33) {
+            val result = gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            log("writeCharacteristic: $result")
+            result == BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            ch.value = data
+            gatt.writeCharacteristic(ch)
+        }
+        check(started) { "Запись ChoiceValue не запущена" }
+    }
+
+    private fun enterStream() {
+        if (state == State.STREAM_START) {
+            log("ChoiceValue: поток принят, интервал запрошен 500 мс")
+            setState(State.STREAMING)
+        }
+        timeout(4_000) { streamFailed("Поток остановился (4 сек без данных)") }
+    }
+
+    private fun receiveStream(data: ByteArray, arrivedAt: Long) {
+        if (stopRequested) return
+        val decoded = Protocol.decodeChoice(data)
+        if (decoded == null) {
+            log("Некорректный пакет ChoiceValue: ${Protocol.hex(data)}")
+            return
+        }
+        if (decoded.isEmpty()) { log("ChoiceValue: пустой ответ"); return }
+        val now = SystemClock.elapsedRealtime()
+        val interval = if (lastPacketAt == 0L) "первый за ${arrivedAt - streamStartedAt} мс" else "${arrivedAt - lastPacketAt} мс"
+        lastPacketAt = arrivedAt
+        streamSeen = true
+        log("RX ChoiceValue ($interval, UI=${now - arrivedAt} мс, групп=${decoded.size}): ${Protocol.hex(data)}")
+        val deviceReading = decoded[Protocol.Query.DEVICE] as? Protocol.Reading.Device
+        if (deviceReading?.activated == false) {
+            stopTelemetry("Устройство не активировано; чтение остановлено")
+            return
+        }
+        decoded.forEach { (query, reading) ->
+            lastSeen[query] = now
+            listener.reading(query, reading)
+        }
+        // Do not display stale values as live if a group disappears from a partial response.
+        for (q in Protocol.telemetryQueries) {
+            if (now - (lastSeen[q] ?: streamStartedAt) > 4000) listener.unavailable(q, "Нет свежего ответа")
+        }
+        if (streamAck) enterStream()
+    }
+
+    private fun streamFailed(reason: String) {
+        log("$reason; возвращаемся к последовательному опросу")
+        for (q in Protocol.telemetryQueries) listener.unavailable(q, "Поток прерван")
+        fallbackAfterStop = true
+        stopRequested = true
+        sendStreamStop()
+    }
+
+    private fun sendStreamStop() {
+        if (state == State.STREAM_STOP) return
+        cancelTimer()
+        try {
+            setState(State.STREAM_STOP)
+            streamWrite(Protocol.streamStop())
+            timeout(4_000) { closeNow("Нет подтверждения остановки потока") }
+        } catch (e: Exception) { closeNow("Ошибка остановки потока: $e") }
+    }
+
+    private fun finishStreamStop() {
+        cancelTimer()
+        log("ChoiceValue: запись остановки подтверждена GATT")
+        val closeReason = disconnectAfterStop
+        if (closeReason != null) { closeNow(closeReason); return }
+        setState(State.READY)
+        if (fallbackAfterStop && batch) {
+            streamingFallback = true
+            fallbackAfterStop = false
+            stopRequested = false
+            queue.addAll(Protocol.telemetryQueries)
+            scheduleNext()
+        } else finishBatch("Наблюдение остановлено")
     }
 
     private fun send(query: Protocol.Query) {
@@ -295,7 +443,14 @@ class BleClient(private val context: Context, private val listener: Listener) {
         } catch (e: Exception) { fail("Ошибка запроса: $e") }
     }
 
-    private fun receive(gatt: BluetoothGatt, uuid: java.util.UUID, data: ByteArray) = onGatt(gatt) {
+    private fun receive(gatt: BluetoothGatt, uuid: java.util.UUID, data: ByteArray) {
+        val arrivedAt = SystemClock.elapsedRealtime()
+        onGatt(gatt) {
+        if (uuid == Protocol.CHARACTERISTIC && (state == State.STREAM_START || state == State.STREAMING)) {
+            receiveStream(data, arrivedAt)
+            return@onGatt
+        }
+        if (state == State.STREAM_STOP || (data.isNotEmpty() && (data[0].toInt() and 0xff) == Protocol.CHOICE_ID)) return@onGatt
         log("RX $uuid: ${Protocol.hex(data)}")
         val query = pending
         if (uuid != Protocol.CHARACTERISTIC || state != State.QUERYING || query == null) return@onGatt
@@ -308,6 +463,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         reply = decoded
         log("${query.title}: $decoded; RX через ${SystemClock.elapsedRealtime() - sentAt} мс")
         completeQuery()
+        }
     }
 
     private fun completeQuery() {
@@ -341,12 +497,27 @@ class BleClient(private val context: Context, private val listener: Listener) {
         } else scheduleNext()
     }
 
-    private fun fail(reason: String) { log("ОШИБКА: $reason"); disconnect("Отключение после ошибки") }
+    private fun fail(reason: String) { log("ОШИБКА: $reason"); closeNow("Отключение после ошибки") }
 
     fun disconnect(reason: String = "Отключение пользователем") {
+        if (state == State.STREAM_START || state == State.STREAMING || state == State.STREAM_STOP) {
+            disconnectAfterStop = reason
+            stopTelemetry("Остановка потока перед отключением")
+            return
+        }
+        closeNow(reason)
+    }
+
+    private fun closeNow(reason: String) {
         if (state == State.SCANNING) { stopScan(); return }
         cancelTimer()
-        stopTelemetry()
+        finishBatch("Чтение остановлено")
+        disconnectAfterStop = null
+        streamAck = false
+        streamSeen = false
+        stopRequested = false
+        fallbackAfterStop = false
+        lastSeen.clear()
         queue.clear()
         timedOut.clear()
         pending = null

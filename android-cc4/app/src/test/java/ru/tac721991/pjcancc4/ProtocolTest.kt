@@ -99,4 +99,34 @@ class ProtocolTest {
         assertEquals(Protocol.Reading.Temperature(null, -5.0), Protocol.decode(t, frame(t, 0, 0, 0xce, 0xff)))
         assertEquals(Protocol.Reading.Temperature(null, null), Protocol.decode(t, frame(t, 0, 21, -5)))
     }
+    @Test fun choiceStartAndStopMatchPublishedLoop() {
+        assertArrayEquals(byteArrayOf(0x10, 9, 0, 2, 0x03, 0x91.toByte(), 0xa1.toByte(),
+            0xb1.toByte(), 0x71, 0x81.toByte(), 0xc1.toByte(), 0xd1.toByte()), Protocol.streamStart())
+        assertArrayEquals(byteArrayOf(0x10, 1, 0, 0), Protocol.streamStop())
+    }
+
+    private fun choice(vararg frames: ByteArray): ByteArray {
+        val payload = frames.fold(byteArrayOf()) { a, b -> a + b }
+        return byteArrayOf(0x10, payload.size.toByte(), 0) + payload
+    }
+
+    @Test fun choiceUsesObservedDoorAndClimateFrames() {
+        val d = frame(Protocol.Query.DOORS, 4)
+        val c = frame(Protocol.Query.CLIMATE, 0x41, 0x16, 1, 0xd2, 0)
+        val t = frame(Protocol.Query.TEMPERATURE, 2, 0, 8)
+        val packet = choice(d, c, t)
+        val parsed = Protocol.decodeChoice(packet)!!
+        assertEquals(3, parsed.size)
+        assertTrue((parsed[Protocol.Query.DOORS] as Protocol.Reading.Doors).rearLeft)
+        assertFalse((parsed[Protocol.Query.DOORS] as Protocol.Reading.Doors).rearRight)
+        assertEquals(21.0, (parsed[Protocol.Query.CLIMATE] as Protocol.Reading.Climate).temperature!!, 0.001)
+        assertEquals(8.0, (parsed[Protocol.Query.TEMPERATURE] as Protocol.Reading.Temperature).outside!!, 0.001)
+        assertTrue(Protocol.decodeChoice(byteArrayOf(0x10, 0, 0))!!.isEmpty())
+        assertNull(Protocol.decodeChoice(packet.copyOf(packet.size - 1)))
+        assertNull(Protocol.decodeChoice(choice(d, d)))
+        assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x42, 0, 0))))
+        assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x81.toByte(), 2, 0, 4))))
+        assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x81.toByte(), 0, 0))))
+        assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x81.toByte()))))
+    }
 }

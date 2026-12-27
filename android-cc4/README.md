@@ -1,6 +1,6 @@
-# PJCAN CC4 — native Android telemetry prototype (0.2.0)
+# PJCAN CC4 — native Android telemetry prototype (0.2.1)
 
-Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0).
+Independent application for TEYES CC4 and PJCAN 4.2 (native transport tested on adapter firmware 4.1.8.1 in v0.1.0; individual telemetry validated in v0.2.0).
 Kotlin + native Android BLE GATT + platform Views. No network permissions, no automatic pairing, no changes to adapter configuration, no direct CAN commands, no firmware updates.
 
 ## Open/build
@@ -17,13 +17,13 @@ A debug APK built on a different runner may have a different signature: uninstal
 2. Tap **Найти PJCAN**, choose the discovered device, wait for the connected status.
 3. Tap **Запросить версию**. The expected response on the known device is `00 04 00 04 01 08 01` = 4.1.8.1.
 4. Tap **Считать данные** to fetch a single snapshot. Scroll the two-column board; each group shows last valid response time or unavailable status. Compare with the real vehicle.
-5. Tap **Наблюдение** to repeat the readings in the foreground. With the vehicle stationary, test climate settings and individual doors. Stop reading or disconnect when done. Opening another app releases BLE. The door mapping is displayed as reported by PJCAN, without correction.
+5. Tap **Наблюдение** to start the adapter-side ChoiceValue stream at a requested 500 ms interval. If it cannot start or stops returning data, the app requests stream stop and falls back to sequential reads; check the journal for the actual mode. With the vehicle stationary, test climate settings and individual doors. Stop reading or disconnect when done. Opening another app releases BLE. The door mapping is displayed as reported by PJCAN, without correction.
 6. In **Журнал BLE**, copy the log if needed. No log or telemetry is transmitted over the Internet.
 
 ## Transport and protocol
 
-Native sequence follows the observed nRF Connect success (LE connection, discover, request MTU 247, local notifications and CCCD 01 00, write-with-response). No readValue() or indication subscription. Only known zero-payload queries (00, 03, 91, A1, B1, 71, 81, C1, D1) are sent. Before telemetry, check firmware family and device activation status. Only one application request is in flight, waiting for both a successful write callback and a valid response frame. Missing write acknowledgements close GATT, missing application responses mark the respective group unavailable until reconnect. Explicit foreground polling stops when the app is backgrounded; no reconnect is automatic.
+Native sequence follows the observed nRF Connect success (LE connection, discover, request MTU 247, local notifications and CCCD 01 00, write-with-response). No readValue() or indication subscription. Only known zero-payload queries (00, 03, 91, A1, B1, 71, 81, C1, D1), the documented ChoiceValue periodic read request (10 09 00 02 03 91 A1 B1 71 81 C1 D1), and its stop request (10 01 00 00) are sent. ChoiceValue response is decoded as bounded nested frames; incomplete and unexpected IDs are rejected. The stream requests eight groups at 500 ms, actual rates depend on adapter and link. The app attempts explicit stream stop before disconnect; if acknowledgement times out, closes GATT. The journal stores raw stream frames with arrival intervals and main-thread scheduling delay; it is rendered only when visible, at most every 750 ms. Before telemetry, check firmware family and device activation status. Only one application request is in flight, waiting for both a successful write callback and a valid response frame. Missing write acknowledgements close GATT, missing application responses mark the respective group unavailable until reconnect. Explicit foreground polling stops when the app is backgrounded; no reconnect is automatic.
 
 Protocol reference: https://github.com/PJ82RU/pjcan-app/tree/4.2 (README and web models; characteristic UUID verified against the device).
 
-This version validates telemetry. The decoder handles the documented old and newer web model layouts for engine, movement and temperature; exact layouts and update rates need hardware validation. No settings, BC buttons, clock adjustment, or other command writes yet. The app is experimental, not a replacement for the vehicle's instruments or warning indicators.
+This version tests faster telemetry. The individual read path is retained for snapshots and as fallback. The streaming path is new and requires hardware validation. The decoder handles the documented old and newer web model layouts for engine, movement and temperature; exact layouts and update rates need hardware validation. No settings, BC buttons, clock adjustment, or other command writes yet. The app is experimental, not a replacement for the vehicle's instruments or warning indicators.
