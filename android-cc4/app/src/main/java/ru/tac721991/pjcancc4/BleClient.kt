@@ -27,7 +27,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun onboardResult(message: String)
     }
 
-    enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
+    enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
     private val handler = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var currentGatt: BluetoothGatt? = null
@@ -236,7 +236,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         setState(State.IDLE)
     }
 
-    /** Reconnect only to an explicitly selected and previously verified address. */
+    /** Reconnect only to an address explicitly selected by the user. The full PJCAN handshake is repeated. */
     fun connectSaved(address: String) {
         if (state != State.IDLE) return
         try {
@@ -308,7 +308,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = onGatt(gatt) {
             log("onMtuChanged: mtu=$mtu, status=$status")
             if (status == BluetoothGatt.GATT_SUCCESS) mtuSize = mtu
-            if (state == State.MTU) subscribe(gatt)
+            when (state) {
+                State.MTU -> subscribe(gatt)
+                State.SETTLING -> settleConnection() // CC4 may report a second MTU callback after CCCD.
+                else -> Unit
+            }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = onGatt(gatt) {
@@ -318,7 +322,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
             check(status == BluetoothGatt.GATT_SUCCESS) { "Подписка отклонена: $status" }
             cancelTimer()
             log("Notify (01 00) включён")
-            setState(State.READY)
+            setState(State.SETTLING)
+            settleConnection()
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = onGatt(gatt) {
@@ -363,6 +368,16 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic) {
             receive(gatt, ch.uuid, ch.value?.copyOf() ?: byteArrayOf())
+        }
+    }
+
+    private fun settleConnection() {
+        log("GATT: ожидание стабилизации ${GattStartup.QUIET_MS} мс после MTU/CCCD")
+        timeout(GattStartup.QUIET_MS) {
+            if (state == State.SETTLING) {
+                log("GATT готов к обмену")
+                setState(State.READY)
+            }
         }
     }
 
@@ -639,6 +654,13 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (reply != null) return@onGatt
         reply = decoded
         log("${query.title}: $decoded; RX через ${SystemClock.elapsedRealtime() - sentAt} мс")
+        if (!writeConfirmed) {
+            // A correct application reply proves this request arrived, but it does not
+            // release Android's outstanding ATT write. Never start another write on it.
+            timeout(GattStartup.REPLY_WITHOUT_ACK_MS) {
+                fail("Получен ответ ${query.title}, но Android не подтвердил GATT-запись; переподключение")
+            }
+        }
         completeQuery()
         }
     }
@@ -668,10 +690,12 @@ class BleClient(private val context: Context, private val listener: Listener) {
         reply = null
         log("Нет корректного ответа: ${query.title}")
         listener.unavailable(query, "Таймаут ответа")
-        setState(State.READY)
         if (query == Protocol.Query.VERSION || query == Protocol.Query.DEVICE) {
-            stopTelemetry("Нет обязательного ответа")
-        } else scheduleNext()
+            fail("Нет обязательного ответа: ${query.title}")
+        } else {
+            setState(State.READY)
+            scheduleNext()
+        }
     }
 
     private fun fail(reason: String) { log("ОШИБКА: $reason"); closeNow("Отключение после ошибки") }

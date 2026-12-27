@@ -3,6 +3,7 @@ package ru.tac721991.pjcancc4
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +19,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
+import android.util.TypedValue
 import android.widget.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,9 +40,9 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var deviceList: LinearLayout
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
-    private lateinit var board: ScrollView
+    private lateinit var board: LinearLayout
     private lateinit var dashboard: DashboardView
-    private lateinit var connection: ScrollView
+    private lateinit var connection: LinearLayout
     private lateinit var connectionStatus: TextView
     private lateinit var savedText: TextView
     private lateinit var retryText: TextView
@@ -52,6 +54,7 @@ class MainActivity : Activity(), BleClient.Listener {
     private val prefs by lazy { getSharedPreferences("pjcan_connection", MODE_PRIVATE) }
     private var savedAddress: String? = null
     private var savedName: String? = null
+    private var savedVerified = false
     private val reconnect = ReconnectPolicy { savedAddress }
     private var retryPending = false
     private var candidateAddress: String? = null
@@ -79,7 +82,7 @@ class MainActivity : Activity(), BleClient.Listener {
         }
     }
     private lateinit var journal: LinearLayout
-    private lateinit var controls: ScrollView
+    private lateinit var controls: LinearLayout
     private lateinit var controlStatus: TextView
     private lateinit var controlResult: TextView
     private lateinit var checkControlButton: Button
@@ -97,6 +100,10 @@ class MainActivity : Activity(), BleClient.Listener {
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
     private val shortClock = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     private val cards = mutableMapOf<Protocol.Query, Pair<TextView, TextView>>()
+    private val fullReadings = mutableMapOf<Protocol.Query, String>()
+    private var detailDialog: AlertDialog? = null
+    private var detailQuery: Protocol.Query? = null
+    private var scanDialog: AlertDialog? = null
     private var currentState = BleClient.State.IDLE
     private var active = false
     private var live = false
@@ -109,16 +116,20 @@ class MainActivity : Activity(), BleClient.Listener {
     private val amber = Color.rgb(255, 190, 100)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun text(value: String, size: Float, color: Int = Color.WHITE): TextView =
-        TextView(this).apply { text = value; textSize = size; setTextColor(color) }
+        TextView(this).apply { text = value; textSize = size; setTextColor(color); includeFontPadding = false }
     private fun column(): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun rounded(color: Int, radius: Int = 9) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
+    private fun fit(view: TextView, min: Int, max: Int, lines: Int = 1): TextView = view.apply {
+        maxLines = lines
+        if (Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_SP)
+    }
     private fun action(label: String, click: () -> Unit): Button =
         Button(this).apply {
-            text = label; isAllCaps = false; textSize = 15f
-            minHeight = dp(48); minimumHeight = dp(48)
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+            text = label; isAllCaps = false; textSize = 14f
+            minHeight = dp(44); minimumHeight = dp(44)
+            setPadding(dp(5), dp(2), dp(5), dp(2))
             background = rounded(surface)
             backgroundTintList = ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
@@ -136,7 +147,7 @@ class MainActivity : Activity(), BleClient.Listener {
             })
         }
     private fun LinearLayout.addAction(b: Button) {
-        addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        addView(b, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(3) })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,50 +155,44 @@ class MainActivity : Activity(), BleClient.Listener {
         client = BleClient(this, this)
         savedAddress = prefs.getString("address", null)?.takeIf { android.bluetooth.BluetoothAdapter.checkBluetoothAddress(it) }
         savedName = prefs.getString("name", null)
+        savedVerified = prefs.getBoolean("verified", savedAddress != null)
         reconnect.enabled = prefs.getBoolean("auto_connect", true)
         window.statusBarColor = bg
         window.navigationBarColor = bg
         val root = column().apply {
             setBackgroundColor(bg)
-            setPadding(dp(13), dp(8), dp(13), dp(8))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val brand = column().apply {
-            addView(text("PJCAN  /  CC4", 21f).apply { setTypeface(typeface, Typeface.BOLD) })
-            addView(text("MAZDA 3 BK", 11f, muted).apply { letterSpacing = 0.08f })
-        }
+        val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
         head.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        val headingStatus = column().apply { gravity = Gravity.END }
-        status = text("Отключено", 15f, muted)
-        versionText = text("v0.4.0", 11f, muted)
-        headingStatus.addView(status)
-        headingStatus.addView(versionText)
-        head.addView(headingStatus)
-        root.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        status = text("Отключено", 13f, muted)
+        versionText = text("v0.4.1", 11f, muted)
+        head.addView(status)
+        head.addView(versionText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
+        root.addView(head, LinearLayout.LayoutParams(-1, dp(24)).apply { bottomMargin = dp(3) })
 
         val labels = listOf("Обзор", "Данные", "БК / часы", "Связь", "Журнал")
         labels.forEachIndexed { index, label -> pageButtons.add(action(label) { showPage(index) }) }
-        root.addView(buttonRow(*pageButtons.toTypedArray()))
-        modeText = text("Данные ещё не получены", 12f, muted)
-        root.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(7) })
+        root.addView(buttonRow(*pageButtons.toTypedArray()), LinearLayout.LayoutParams(-1, dp(44)))
+        modeText = text("Данные ещё не получены", 12f, muted).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        root.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
         val body = FrameLayout(this)
         dashboard = DashboardView(this)
         body.addView(dashboard, FrameLayout.LayoutParams(-1, -1))
-        val boardColumns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val a = column()
-        val b = column()
-        boardColumns.addView(a, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
-        boardColumns.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-        addCard(a, Protocol.Query.ENGINE, "Двигатель")
-        addCard(a, Protocol.Query.FUEL, "Расход топлива")
-        addCard(a, Protocol.Query.MOVEMENT, "Движение")
-        addCard(a, Protocol.Query.DEVICE, "Адаптер")
-        addCard(b, Protocol.Query.CLIMATE, "Климат")
-        addCard(b, Protocol.Query.DOORS, "Двери")
-        addCard(b, Protocol.Query.TEMPERATURE, "Температура")
-        addCard(b, Protocol.Query.SENSORS, "Сигналы")
-        board = ScrollView(this).apply { addView(boardColumns); isFillViewport = true }
+        board = column()
+        // Four columns × two equally sized rows, constrained by the actual app viewport.
+        val groups = listOf(
+            listOf(Protocol.Query.ENGINE to "Двигатель", Protocol.Query.FUEL to "Топливо",
+                Protocol.Query.MOVEMENT to "Движение", Protocol.Query.DEVICE to "Адаптер"),
+            listOf(Protocol.Query.CLIMATE to "Климат", Protocol.Query.DOORS to "Двери",
+                Protocol.Query.TEMPERATURE to "Температура", Protocol.Query.SENSORS to "Сигналы"))
+        groups.forEachIndexed { index, group ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            group.forEach { (query, label) -> addCard(row, query, label) }
+            board.addView(row, LinearLayout.LayoutParams(-1, 0, 1f).apply { if (index == 0) bottomMargin = dp(5) })
+        }
         body.addView(board, FrameLayout.LayoutParams(-1, -1))
 
         controls = createControlPage()
@@ -215,22 +220,26 @@ class MainActivity : Activity(), BleClient.Listener {
         journal.visibility = View.GONE
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        root.post {
+            log("Размер окна: ${root.width}×${root.height}px; область вкладок: ${body.width}×${body.height}px; density=${resources.displayMetrics.density}; fontScale=${resources.configuration.fontScale}")
+        }
         state(BleClient.State.IDLE)
         showPage(if (savedAddress == null) 3 else 0)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.4.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.4.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
-    private fun createConnectionPage(): ScrollView {
+    private fun createConnectionPage(): LinearLayout {
         val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val left = column().apply {
-            background = rounded(panel, 15)
-            setPadding(dp(15), dp(12), dp(15), dp(12))
+        fun panelColumn(title: String): LinearLayout = column().apply {
+            background = rounded(panel, 9)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            addView(text(title, 15f).apply { setTypeface(typeface, Typeface.BOLD) })
         }
-        left.addView(text("Подключение", 20f).apply { setTypeface(typeface, Typeface.BOLD) })
-        connectionStatus = text("Отключено", 15f, muted)
-        left.addView(connectionStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val left = panelColumn("Подключение")
+        connectionStatus = text("Отключено", 12f, muted)
+        left.addView(connectionStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         savedConnectButton = action("Подключить сохранённый") {
             val address = savedAddress ?: return@action
             cancelRetry()
@@ -248,18 +257,14 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         for (button in listOf(savedConnectButton, scanButton, disconnectButton)) left.addAction(button)
         deviceList = column()
-        left.addView(deviceList)
+        // Discovered devices use a separate selection dialog instead of pushing the page down.
 
-        val right = column().apply {
-            background = rounded(panel, 15)
-            setPadding(dp(15), dp(12), dp(15), dp(12))
-        }
-        right.addView(text("Автоподключение", 20f).apply { setTypeface(typeface, Typeface.BOLD) })
+        val middle = panelColumn("Автоподключение")
         autoSwitch = Switch(this).apply {
-            text = "При открытии приложения"
+            text = "Включено"
             setTextColor(Color.WHITE)
-            textSize = 15f
-            minHeight = dp(48)
+            textSize = 13f
+            minHeight = dp(44)
             isChecked = reconnect.enabled
             setOnCheckedChangeListener { _, checked ->
                 reconnect.enabled = checked
@@ -273,24 +278,25 @@ class MainActivity : Activity(), BleClient.Listener {
                 updateConnectionInfo()
             }
         }
-        right.addView(autoSwitch)
-        savedText = text("", 14f, muted)
-        retryText = text("", 13f, muted)
-        right.addView(savedText)
-        right.addView(retryText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-        forgetButton = action("Забыть сохранённый PJCAN") {
+        middle.addView(autoSwitch)
+        savedText = fit(text("", 13f, muted), 10, 13, 3)
+        retryText = fit(text("", 12f, muted), 10, 12, 3)
+        middle.addView(savedText, LinearLayout.LayoutParams(-1, 0, 1f))
+        middle.addView(retryText, LinearLayout.LayoutParams(-1, 0, 1f))
+        forgetButton = action("Забыть устройство") {
             cancelRetry()
             reconnect.pause()
             savedAddress = null
             savedName = null
-            prefs.edit().remove("address").remove("name").apply()
+            savedVerified = false
+            prefs.edit().remove("address").remove("name").remove("verified").apply()
             log("Сохранённый PJCAN удалён")
             updateButtons()
             updateConnectionInfo()
         }
-        right.addAction(forgetButton)
-        right.addView(text("Чтение данных", 18f).apply { setTypeface(typeface, Typeface.BOLD) },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(13) })
+        middle.addAction(forgetButton)
+
+        val right = panelColumn("Телеметрия")
         queryButton = action("Запросить версию") {
             autoReadPending = false
             uiHandler.removeCallbacks(initialRead)
@@ -301,16 +307,17 @@ class MainActivity : Activity(), BleClient.Listener {
             if (active) client.stopTelemetry() else startRead(true, true)
         }
         for (button in listOf(queryButton, snapshotButton, liveButton)) right.addAction(button)
-        right.addView(text("При новом соединении чтение начинается автоматически. В фоне BLE освобождается. Команды БК не повторяются.", 12f, muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        columns.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
-        columns.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
-        return ScrollView(this).apply { addView(columns); isFillViewport = true }
+        right.addView(fit(text("Чтение запускается при соединении. В фоне BLE освобождается.", 12f, muted), 10, 12, 3),
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+        listOf(left, middle, right).forEachIndexed { index, view ->
+            columns.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(6) })
+        }
+        return columns
     }
 
     private fun updateConnectionInfo() {
         if (!::savedText.isInitialized || !::retryText.isInitialized) return
-        val selected = savedAddress?.let { "${savedName ?: "PJCAN"}\n$it" } ?: "Устройство ещё не сохранено"
+        val selected = savedAddress?.let { "${savedName ?: "PJCAN"}\n$it\n${if (savedVerified) "Проверен" else "Ожидает проверки"}" } ?: "Устройство ещё не сохранено"
         if (savedText.text.toString() != selected) savedText.text = selected
         val hint = when {
             !reconnect.enabled -> "Автоподключение выключено"
@@ -352,9 +359,17 @@ class MainActivity : Activity(), BleClient.Listener {
         openDashboardOnVerified = manual
         readyAt = 0L
         clearReadings()
-        if (address == savedAddress) {
-            if (manual) reconnect.resume()
-        } else reconnect.pause()
+        if (manual) {
+            if (address != savedAddress || name != savedName) {
+                savedAddress = address
+                savedName = name
+                savedVerified = false
+                prefs.edit().putString("address", address).putString("name", name).putBoolean("verified", false).apply()
+                log("Выбран PJCAN $address; проверка будет выполнена при установлении связи")
+            }
+            reconnect.resume()
+            updateConnectionInfo()
+        }
     }
 
     private fun connectRemembered(address: String, manual: Boolean) {
@@ -368,13 +383,11 @@ class MainActivity : Activity(), BleClient.Listener {
         val address = candidateAddress ?: return
         if (!verifiedVersion || verifiedDevice || !reconnect.foreground) return
         verifiedDevice = true
-        val changed = savedAddress != address || savedName != candidateName
-        savedAddress = address
-        savedName = candidateName
-        if (changed) {
-            prefs.edit().putString("address", address).putString("name", candidateName).apply()
-            reconnect.resume()
-            log("PJCAN проверен и сохранён для автоподключения: $address")
+        if (savedAddress != address) return
+        if (!savedVerified) {
+            savedVerified = true
+            prefs.edit().putBoolean("verified", true).apply()
+            log("PJCAN проверен: $address")
         }
         updateButtons()
         updateConnectionInfo()
@@ -385,59 +398,81 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun addCard(parent: LinearLayout, query: Protocol.Query, heading: String) {
         val c = column().apply {
             background = rounded(panel)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            isClickable = true
+            setOnClickListener {
+                detailDialog?.dismiss()
+                val dialog = AlertDialog.Builder(this@MainActivity)
+                    .setTitle(heading)
+                    .setMessage(fullReadings[query] ?: "Нет данных")
+                    .setPositiveButton("Закрыть", null).create()
+                detailDialog = dialog
+                detailQuery = query
+                dialog.setOnDismissListener { if (detailDialog === dialog) { detailDialog = null; detailQuery = null } }
+                dialog.show()
+            }
         }
-        c.addView(text(heading, 16f).apply { setTypeface(typeface, Typeface.BOLD) })
-        val value = text("—", 15f, muted)
-        val updated = text("Нет данных", 11f, muted)
-        c.addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        c.addView(updated, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        c.addView(fit(text(heading, 14f).apply { setTypeface(typeface, Typeface.BOLD) }, 10, 14),
+            LinearLayout.LayoutParams(-1, dp(18)))
+        val value = fit(text("—", 14f, muted), 10, 15, 4).apply { gravity = Gravity.CENTER_VERTICAL }
+        val updated = fit(text("Нет данных", 10f, muted), 9, 11)
+        c.addView(value, LinearLayout.LayoutParams(-1, 0, 1f))
+        c.addView(updated, LinearLayout.LayoutParams(-1, dp(13)))
         cards[query] = value to updated
-        parent.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        parent.addView(c, LinearLayout.LayoutParams(0, -1, 1f).apply { if (parent.childCount > 0) marginStart = dp(5) })
     }
 
     private fun clearReadings() {
         if (::dashboard.isInitialized) dashboard.clear()
+        fullReadings.clear()
+        detailDialog?.setMessage("Нет данных")
         for ((value, updated) in cards.values) {
             value.text = "—"; value.setTextColor(muted); updated.text = "Нет данных"
         }
     }
 
-    private fun createControlPage(): ScrollView {
+    private fun createControlPage(): LinearLayout {
         val layout = column().apply {
             background = rounded(panel)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(7), dp(5), dp(7), dp(5))
         }
-        controlStatus = text("Запусти наблюдение на стоящем автомобиле.", 14f, muted)
-        layout.addView(controlStatus)
+        val strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        controlStatus = fit(text("Запусти наблюдение на стоянке.", 13f, muted), 10, 13, 2)
+        strip.addView(controlStatus, LinearLayout.LayoutParams(0, dp(44), 2f))
         checkControlButton = action("Проверить модель БК") { client.checkOnboard() }
-        layout.addAction(checkControlButton)
-        controlResult = text("Команды ещё не отправлялись", 13f, muted)
-        layout.addView(controlResult, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        strip.addView(checkControlButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) })
+        layout.addView(strip, LinearLayout.LayoutParams(-1, dp(44)))
+        controlResult = fit(text("Команды ещё не отправлялись", 12f, muted), 10, 12, 2)
+        layout.addView(controlResult, LinearLayout.LayoutParams(-1, dp(24)))
         val group = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val clock = column().apply { background = rounded(bg); setPadding(dp(8), dp(7), dp(8), dp(7)) }
-        val trip = column().apply { background = rounded(bg); setPadding(dp(8), dp(7), dp(8), dp(7)) }
-        group.addView(clock, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-        group.addView(trip, LinearLayout.LayoutParams(0, -2, 1f))
-        layout.addView(group, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        fun box(title: String): LinearLayout = column().apply {
+            background = rounded(bg)
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            addView(text(title, 14f).apply { setTypeface(typeface, Typeface.BOLD) })
+        }
         fun command(button: Protocol.OnboardButton, label: String = button.title): Button = action(label) {
             client.pressOnboard(button)
         }.also { if (button.longPress) holdControlButtons.add(it) else controlButtons.add(it) }
-        clock.addView(text("Штатные часы", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        val clock = box("Штатные часы")
         clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK · часы"))
         clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Уд. CLOCK · настройка"))
-        clock.addView(buttonRow(command(Protocol.OnboardButton.HOURS, "H · часы +"), command(Protocol.OnboardButton.MINUTES, "M · минуты +")),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-        clock.addAction(command(Protocol.OnboardButton.FORMAT))
-        clock.addView(text("После уд. CLOCK дождись мигания часов.", 12f, muted))
-        trip.addView(text("Бортовой компьютер", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        clock.addView(fit(text("Дождись мигания часов.", 12f, muted), 10, 12, 2), LinearLayout.LayoutParams(-1, 0, 1f))
+        val adjust = box("Настройка")
+        adjust.addView(buttonRow(command(Protocol.OnboardButton.HOURS, "H · часы +"), command(Protocol.OnboardButton.MINUTES, "M · минуты +")),
+            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(3) })
+        adjust.addAction(command(Protocol.OnboardButton.FORMAT))
+        val trip = box("Бортовой компьютер")
         trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Уд. INFO · вход в БК"))
-        trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий показатель"))
-        trip.addView(text("Уд. INFO — из режима часов. Если БК уже открыт, удержание INFO может сбросить расход. Для перелистывания — INFO.", 12f, muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        layout.addView(text("Используй только на стоянке. Действия удержания выполняются с задержкой. Записи настроек PJCAN нет.", 12f, muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        return ScrollView(this).apply { addView(layout); isFillViewport = true }
+        trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий"))
+        trip.addView(fit(text("Уд. INFO только из часов. В режиме БК удержание может сбросить расход.", 12f, muted), 10, 12, 3),
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        listOf(clock, adjust, trip).forEachIndexed { index, view ->
+            group.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(5) })
+        }
+        layout.addView(group, LinearLayout.LayoutParams(-1, 0, 1f))
+        layout.addView(fit(text("Только на стоянке. Команды удержания выполняются с задержкой.", 12f, muted), 10, 12),
+            LinearLayout.LayoutParams(-1, dp(18)))
+        return layout
     }
 
     override fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String) {
@@ -516,6 +551,18 @@ class MainActivity : Activity(), BleClient.Listener {
         if (!reconnect.foreground || currentState != BleClient.State.IDLE) return
         devices.clear()
         deviceList.removeAllViews()
+        (deviceList.parent as? android.view.ViewGroup)?.removeView(deviceList)
+        val scroll = ScrollView(this).apply { addView(deviceList); setPadding(dp(12), dp(6), dp(12), dp(6)) }
+        val dialog = AlertDialog.Builder(this).setTitle("Выбери PJCAN").setView(scroll)
+            .setNegativeButton("Отмена", null).create()
+        scanDialog = dialog
+        dialog.setOnDismissListener {
+            if (scanDialog === dialog) {
+                scanDialog = null
+                client.stopScan()
+            }
+        }
+        dialog.show()
         client.scan()
     }
 
@@ -532,6 +579,8 @@ class MainActivity : Activity(), BleClient.Listener {
                 deviceList.removeAllViews()
                 devices.clear()
                 client.stopScan()
+                scanDialog?.dismiss()
+                scanDialog = null
                 prepareConnection(address, name, true)
                 client.connect(device)
             }
@@ -549,6 +598,7 @@ class MainActivity : Activity(), BleClient.Listener {
             BleClient.State.DISCOVERING -> "Обнаружение GATT…"
             BleClient.State.MTU -> "Согласование MTU…"
             BleClient.State.SUBSCRIBING -> "Подписка Notify…"
+            BleClient.State.SETTLING -> "Стабилизация BLE…"
             BleClient.State.READY -> "Подключено"
             BleClient.State.QUERYING -> "Подключено • обмен"
             BleClient.State.STREAM_START -> "Запуск потока…"
@@ -575,7 +625,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.4.0"
+            versionText.text = "v0.4.1"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -620,7 +670,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.4.0"
+            versionText.text = "PJCAN $reading  ·  v0.4.1"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -669,7 +719,17 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         val warning = reading is Protocol.Reading.Doors && (reading.frontLeft || reading.frontRight ||
             reading.rearLeft || reading.rearRight || reading.trunk || reading.bonnet)
-        if (value.text.toString() != display) value.text = display
+        fullReadings[query] = display
+        if (detailQuery == query) detailDialog?.setMessage(display)
+        val summary = when (reading) {
+            is Protocol.Reading.Device -> "Бортсеть ${positive(reading.voltage, "В")}\nПлата ${reading.hardware}\nРабота ${duration(reading.uptimeSeconds)}"
+            is Protocol.Reading.Engine -> "${reading.rpm} об/мин · ${if (reading.running) "Вкл." else "Выкл."}\nОЖ ${if (reading.running) "${reading.coolant} °C" else "—"}\nНагрузка ${number(reading.load)} %"
+            is Protocol.Reading.Climate -> display.lines().take(3).joinToString("\n")
+            is Protocol.Reading.Doors -> display.lines().filter { it.endsWith("ОТКРЫТО") }.let { if (it.isEmpty()) "Все закрыты" else it.joinToString("\n") { line -> line.removeSuffix("   ОТКРЫТО") } }
+            is Protocol.Reading.Sensors -> "ACC ${flag(reading.acc)} · R ${flag(reading.reverse)}\nРучник ${flag(reading.handbrake)}\nДальний ${flag(reading.highBeam)}"
+            else -> display
+        }
+        if (value.text.toString() != summary) value.text = summary
         val color = if (warning) amber else accent
         if (value.currentTextColor != color) value.setTextColor(color)
         val stamp = "Ответ ${shortClock.format(Date())}"
@@ -681,6 +741,8 @@ class MainActivity : Activity(), BleClient.Listener {
             versionText.text = "Версия PJCAN — $reason"; versionText.setTextColor(amber)
         }
         dashboard.unavailable(query)
+        fullReadings.remove(query)
+        if (detailQuery == query) detailDialog?.setMessage(reason)
         cards[query]?.let { (value, updated) ->
             value.text = "—"; value.setTextColor(muted); updated.text = reason
         }
@@ -734,6 +796,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun onStop() {
         reconnect.foreground = false
         cancelRetry()
+        scanDialog?.dismiss()
         uiHandler.removeCallbacks(initialRead)
         autoReadPending = false
         if (::client.isInitialized) client.disconnect("Приложение в фоне — соединение освобождено")
@@ -745,6 +808,8 @@ class MainActivity : Activity(), BleClient.Listener {
         cancelRetry()
         uiHandler.removeCallbacks(initialRead)
         uiHandler.removeCallbacks(journalRefresh)
+        detailDialog?.dismiss()
+        scanDialog?.dismiss()
         if (::client.isInitialized) client.disconnect()
         super.onDestroy()
     }

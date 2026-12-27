@@ -8,13 +8,12 @@ import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Read-only CC4 overview. Values are exclusively from decoded PJCAN frames. */
-internal class DashboardView(context: Context) : ScrollView(context) {
+internal class DashboardView(context: Context) : LinearLayout(context) {
     private val canvas = Color.rgb(10, 17, 26)
     private val card = Color.rgb(22, 33, 47)
     private val edge = Color.rgb(42, 59, 76)
@@ -34,89 +33,92 @@ internal class DashboardView(context: Context) : ScrollView(context) {
         setColor(card); cornerRadius = dp(15).toFloat(); setStroke(dp(1), edge)
     }
     private fun container() = col().apply {
-        background = shell(); setPadding(dp(15), dp(12), dp(15), dp(12))
+        background = shell(); setPadding(dp(10), dp(6), dp(10), dp(6))
     }
     private fun LinearLayout.split(vararg views: LinearLayout, weight: Float = 1f) {
         views.forEachIndexed { index, view ->
-            addView(view, LinearLayout.LayoutParams(0, -2, weight).apply {
-                if (index > 0) marginStart = dp(10)
+            addView(view, LinearLayout.LayoutParams(0, -1, weight).apply {
+                if (index > 0) marginStart = dp(6)
             })
         }
     }
-    private fun LinearLayout.section(view: LinearLayout) {
-        addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+    private fun LinearLayout.section(view: LinearLayout, weight: Float = 1f) {
+        addView(view, LinearLayout.LayoutParams(-1, 0, weight))
     }
+
+    private fun flexibleText(value: TextView, min: Int, max: Int, lines: Int = 1): TextView =
+        value.apply {
+            maxLines = lines
+            gravity = Gravity.CENTER_VERTICAL
+            if (Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_SP)
+        }
 
     private fun metric(key: String, heading: String, unit: String = "", big: Boolean = false): LinearLayout =
         col().apply {
-            addView(text(heading, if (big) 15f else 13f, label))
-            val value = text("—", if (big) 48f else 25f, bright).apply {
+            val title = if (unit.isEmpty()) heading else "$heading · $unit"
+            addView(flexibleText(text(title, 12f, label), 10, 13), LinearLayout.LayoutParams(-1, 0, 0.42f))
+            val value = flexibleText(text("—", if (big) 36f else 24f, bright), 12, if (big) 38 else 25).apply {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                maxLines = 1
-                gravity = Gravity.CENTER_VERTICAL
-                if (Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(
-                    if (big) 24 else 15, if (big) 48 else 25, 1, TypedValue.COMPLEX_UNIT_SP)
             }
             metrics[key] = value
-            addView(value, LinearLayout.LayoutParams(-1, dp(if (big) 61 else 33)).apply { topMargin = dp(5) })
-            if (unit.isNotEmpty()) addView(text(unit, 12f, label))
+            addView(value, LinearLayout.LayoutParams(-1, 0, 1f))
         }
 
     private fun line(key: String, heading: String): LinearLayout = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        val name = text(heading, 14f, label)
-        addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-        val value = text("—", 15f).apply { gravity = Gravity.END; maxLines = 3 }
+        addView(flexibleText(text(heading, 13f, label), 10, 14), LinearLayout.LayoutParams(0, -1, 1f))
+        val value = flexibleText(text("—", 14f), 10, 14, 2).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         metrics[key] = value
-        addView(value, LinearLayout.LayoutParams(0, -2, 1.15f).apply { marginStart = dp(7) })
-        setPadding(0, dp(5), 0, dp(5))
+        addView(value, LinearLayout.LayoutParams(0, -1, 1.2f).apply { marginStart = dp(4) })
+    }
+
+    private fun LinearLayout.heading(title: String) {
+        addView(flexibleText(text(title, 12f, aqua), 10, 12), LinearLayout.LayoutParams(-1, dp(17)))
     }
 
     init {
-        isFillViewport = true
-        isVerticalScrollBarEnabled = false
-        val content = col().apply { setBackgroundColor(canvas) }
+        orientation = VERTICAL
+        setBackgroundColor(canvas)
         val top = row()
         val drive = container().apply {
-            addView(text("ДВИЖЕНИЕ", 12f, aqua))
+            heading("ДВИЖЕНИЕ")
             val primary = row()
             primary.split(metric("speed", "Скорость", "км/ч", true), metric("rpm", "Обороты", "об/мин", true))
-            addView(primary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            section(primary, 1.15f)
             val second = row()
             second.split(metric("coolant", "Антифриз", "°C"), metric("voltage", "Бортсеть", "В"))
-            addView(second, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(15) })
+            section(second)
         }
         val trip = container().apply {
-            addView(text("ПОЕЗДКА", 12f, aqua))
+            heading("ПОЕЗДКА")
             val main = row()
             main.split(metric("range", "Запас хода", "км", true), metric("averageFuel", "Ср. расход", "л/100 км", true))
-            addView(main, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            section(main, 1.15f)
             val second = row()
             second.split(metric("currentFuel", "Мгновенный", "л/100 км"), metric("averageSpeed", "Ср. скорость", "км/ч"))
-            addView(second, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(15) })
+            section(second)
         }
         top.split(drive, trip)
-        content.section(top)
+        addView(top, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { bottomMargin = dp(6) })
 
         val bottom = row()
         val climate = container().apply {
-            addView(text("КЛИМАТ", 12f, aqua))
+            heading("КЛИМАТ")
             val temperatures = row()
             temperatures.split(metric("setpoint", "Уставка климата"), metric("outside", "На улице", "°C"))
-            addView(temperatures, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            addView(line("fan", "Вентилятор"))
-            addView(line("climate", "Режим"))
+            section(temperatures, 2f)
+            section(line("fan", "Вентилятор"))
+            section(line("climate", "Режим"))
         }
         val vehicle = container().apply {
-            addView(text("АВТОМОБИЛЬ", 12f, aqua))
-            addView(line("doors", "Двери"))
-            addView(line("acc", "ACC"))
-            addView(line("engine", "Двигатель"))
-            addView(line("uptime", "Адаптер включён"))
+            heading("АВТОМОБИЛЬ")
+            section(line("doors", "Двери"), 1.3f)
+            section(line("acc", "ACC"))
+            section(line("engine", "Двигатель"))
+            section(line("uptime", "Адаптер включён"))
         }
         bottom.split(climate, vehicle)
-        content.section(bottom)
-        addView(content)
+        addView(bottom, LinearLayout.LayoutParams(-1, 0, 1f))
 
         fields[Protocol.Query.MOVEMENT] = listOf("speed", "range", "averageSpeed")
         fields[Protocol.Query.ENGINE] = listOf("rpm", "coolant", "engine")

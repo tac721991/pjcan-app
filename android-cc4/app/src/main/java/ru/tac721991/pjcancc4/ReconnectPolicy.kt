@@ -2,7 +2,8 @@ package ru.tac721991.pjcancc4
 
 /**
  * Foreground-only retry policy. An address is supplied only after explicit selection
- * and a verified PJCAN version/device response. Never selects a discovered device.
+ * by the user. Verification is repeated on every connection; the selection may
+ * be retained even if the first handshake fails. Never selects a discovered device.
  */
 internal class ReconnectPolicy(val remembered: () -> String?) {
     var enabled = true
