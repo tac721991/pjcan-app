@@ -5,432 +5,335 @@ import android.graphics.*
 import android.os.SystemClock
 import android.view.View
 import java.util.Locale
-import kotlin.math.min
-import kotlin.math.roundToInt
+import kotlin.math.*
 
 internal object AutomotiveColors {
-    val bg = Color.rgb(7, 12, 15)
-    val panel = Color.rgb(12, 19, 23)
-    val surface = Color.rgb(19, 32, 38)
-    val edge = Color.rgb(32, 49, 55)
-    val muted = Color.rgb(169, 182, 188)
-    val bright = Color.rgb(239, 244, 246)
-    val cyan = Color.rgb(99, 221, 237)
-    val red = Color.rgb(232, 58, 65)
-    val amber = Color.rgb(255, 183, 81)
+    val bg=Color.rgb(7,9,10)
+    val panel=Color.rgb(13,16,18)
+    val surface=Color.rgb(23,27,29)
+    val edge=Color.rgb(48,57,60)
+    val muted=Color.rgb(167,178,183)
+    val bright=Color.rgb(237,241,242)
+    val cyan=Color.rgb(121,205,216)
+    val red=Color.rgb(238,62,70)
+    val amber=Color.rgb(255,183,81)
+    val green=Color.rgb(67,221,119)
+    val inactive=Color.rgb(65,76,80)
 }
 
-/** Fixed design grid scaled to available viewport, independent of system font magnification.
- * Read-only presentation only, all imagery is decorative and all values are decoded telemetry. */
-internal abstract class AutomotiveView(context: Context, protected val model: VisualTelemetry) : View(context) {
-    protected val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    protected val bg = AutomotiveColors.bg
-    protected val panel = AutomotiveColors.panel
-    protected val edge = AutomotiveColors.edge
-    protected val muted = AutomotiveColors.muted
-    protected val bright = AutomotiveColors.bright
-    protected val cyan = AutomotiveColors.cyan
-    protected val red = AutomotiveColors.red
-    protected val amber = AutomotiveColors.amber
-    protected val normal = Typeface.create("sans-serif", Typeface.NORMAL)
-    protected val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-
-    init { setBackgroundColor(bg); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
-    protected fun asset(name: String): Bitmap = context.assets.open(name).use {
-        requireNotNull(BitmapFactory.decodeStream(it))
-    }
-    final override fun onDraw(canvas: Canvas) {
+/** A single scale keeps all art and text in proportion. Layout adapts to actual height. */
+internal abstract class AutomotiveView(context:Context,protected val model:VisualTelemetry):View(context){
+    protected val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    protected val bg=AutomotiveColors.bg
+    protected val panel=AutomotiveColors.panel
+    protected val edge=AutomotiveColors.edge
+    protected val muted=AutomotiveColors.muted
+    protected val bright=AutomotiveColors.bright
+    protected val cyan=AutomotiveColors.cyan
+    protected val red=AutomotiveColors.red
+    protected val amber=AutomotiveColors.amber
+    protected val normal=Typeface.create("sans-serif",Typeface.NORMAL)
+    protected val medium=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+    protected var H=440f
+        private set
+    init {setBackgroundColor(bg);importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES}
+    protected fun asset(name:String):Bitmap=context.assets.open(name).use { requireNotNull(BitmapFactory.decodeStream(it)) }
+    final override fun onDraw(canvas:Canvas){
         super.onDraw(canvas)
-        if (width <= 0 || height <= 0) return
-        val sx = width / 1000f
-        val sy = height / 440f
-        // Use more of a typical CC4 landscape viewport without heavily distorting imagery.
-        val base = min(sx,sy)
-        val xScale = min(sx,base*1.10f)
-        val yScale = min(sy,base*1.10f)
-        canvas.save()
-        canvas.translate((width - 1000f*xScale)/2f, (height - 440f*yScale)/2f)
-        canvas.scale(xScale, yScale)
-        canvas.clipRect(0f, 0f, 1000f, 440f)
+        if(width<=0 || height<=0)return
+        val scene=SceneGeometry.forWindow(width,height)
+        H=scene.height
+        canvas.save();canvas.translate(scene.offsetX,scene.offsetY);canvas.scale(scene.scale,scene.scale)
+        canvas.clipRect(0f,0f,1000f,H)
         drawPage(canvas)
         canvas.restore()
     }
-    abstract fun drawPage(c: Canvas)
-    protected fun text(c: Canvas, value: String, x: Float, y: Float, size: Float, color: Int = bright,
-                       strong: Boolean = false, maxWidth: Float = 1000f, align: Paint.Align = Paint.Align.LEFT) {
-        p.reset(); p.isAntiAlias = true; p.color = color
-        p.typeface = if (strong) medium else normal
-        p.textAlign = align; p.textSize = size
-        val measured = p.measureText(value)
-        if (measured > maxWidth && measured > 0) p.textSize = size * maxWidth / measured
-        c.drawText(value, x, y, p)
-        p.textAlign = Paint.Align.LEFT
+    abstract fun drawPage(c:Canvas)
+    protected fun text(c:Canvas,v:String,x:Float,y:Float,size:Float,col:Int=bright,strong:Boolean=false,maxWidth:Float=1000f,align:Paint.Align=Paint.Align.LEFT){
+        p.reset();p.isAntiAlias=true;p.color=col;p.typeface=if(strong)medium else normal;p.textSize=size;p.textAlign=align
+        val measured=p.measureText(v)
+        if(measured>maxWidth && measured>0)p.textSize=size*maxWidth/measured
+        c.drawText(v,x,y,p)
     }
-    protected fun box(c: Canvas, x: Float, y: Float, w: Float, h: Float, color: Int, radius: Float = 0f) {
-        p.reset(); p.isAntiAlias = true; p.color = color
-        c.drawRoundRect(x, y, x + w, y + h, radius, radius, p)
+    protected fun line(c:Canvas,x:Float,y:Float,ex:Float,ey:Float,color:Int=edge,stroke:Float=.8f){
+        p.reset();p.isAntiAlias=true;p.color=color;p.strokeWidth=stroke;p.strokeCap=Paint.Cap.ROUND;c.drawLine(x,y,ex,ey,p)
     }
-    protected fun card(c: Canvas,x:Float,y:Float,w:Float,h:Float) {
-        p.reset(); p.isAntiAlias=true
-        p.shader=LinearGradient(x,y,x+w,y+h,Color.rgb(17,27,32),Color.rgb(8,15,19),Shader.TileMode.CLAMP)
-        c.drawRoundRect(x,y,x+w,y+h,10f,10f,p)
-        p.shader=null; p.style=Paint.Style.STROKE; p.strokeWidth=1f; p.color=edge
-        c.drawRoundRect(x+.5f,y+.5f,x+w-.5f,y+h-.5f,10f,10f,p)
-        p.style=Paint.Style.FILL
+    protected fun box(c:Canvas,x:Float,y:Float,w:Float,h:Float,color:Int,radius:Float=0f){
+        p.reset();p.isAntiAlias=true;p.color=color;c.drawRoundRect(x,y,x+w,y+h,radius,radius,p)
     }
-    protected fun line(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int = edge, stroke: Float = 1f) {
-        p.reset(); p.isAntiAlias = true; p.color = color; p.strokeWidth = stroke; p.strokeCap = Paint.Cap.ROUND
-        c.drawLine(x1,y1,x2,y2,p)
+    protected fun fade(c:Canvas,x:Float,y:Float,w:Float,h:Float,start:Int,end:Int,vertical:Boolean=false){
+        if(w<=0 || h<=0)return
+        p.reset();p.isAntiAlias=true;p.shader=LinearGradient(x,y,if(vertical)x else x+w,if(vertical)y+h else y,start,end,Shader.TileMode.CLAMP)
+        c.drawRect(x,y,x+w,y+h,p);p.shader=null
     }
-    protected fun circle(c: Canvas,x:Float,y:Float,r:Float,color:Int) {
-        p.reset(); p.isAntiAlias = true; p.color = color; c.drawCircle(x,y,r,p)
+    protected fun decimal(v:Double?,digits:Int=1):String=v?.takeIf{it.isFinite()}?.let{String.format(Locale.ROOT,"%."+digits+"f",it)}?:"—"
+    protected fun glyph(c:Canvas,g:AutoGlyph,x:Float,y:Float,s:Float,col:Int=cyan,secondary:Int=col)=GlyphPainter.draw(c,g,x,y,s,col,secondary)
+    protected fun tone(active:Boolean?,on:Int=cyan)=when(active){true->on;false->AutomotiveColors.inactive;null->Color.rgb(37,44,47)}
+    protected fun fit(c:Canvas,b:Bitmap,frame:RectF,src:Rect?=null,opacity:Int=255):RectF{
+        val bw=src?.width()?:b.width;val bh=src?.height()?:b.height
+        val k=min(frame.width()/bw,frame.height()/bh)
+        val w=bw*k;val h=bh*k
+        val dst=RectF(frame.centerX()-w/2,frame.centerY()-h/2,frame.centerX()+w/2,frame.centerY()+h/2)
+        p.reset();p.isAntiAlias=true;p.isFilterBitmap=true;p.alpha=opacity;c.drawBitmap(b,src,dst,p);return dst
     }
-    protected fun title(c: Canvas, value: String, x: Float = 20f, y: Float = 34f) {
-        text(c,value,x,y,23f,bright,true); fade(c,x,y+9,80f,2f,red,Color.TRANSPARENT)
+    protected fun cover(c:Canvas,b:Bitmap,frame:RectF):RectF{
+        val k=min(frame.height()/b.height,frame.width()/b.width*1.12f)
+        val w=b.width*k;val h=b.height*k
+        val dst=RectF(frame.centerX()-w/2,frame.centerY()-h/2,frame.centerX()+w/2,frame.centerY()+h/2)
+        c.save();c.clipRect(frame);p.reset();p.isAntiAlias=true;p.isFilterBitmap=true;c.drawBitmap(b,null,dst,p);c.restore();return dst
     }
-    protected fun decimal(v: Double?, digits: Int = 1): String =
-        v?.let { String.format(Locale.ROOT, "%.${digits}f", it) } ?: "—"
-    protected fun positive(v: Double?, digits: Int = 1) = decimal(v?.takeIf { it > 0 }, digits)
-    protected fun integer(v: Number?) = v?.toInt()?.toString() ?: "—"
-    protected fun activeColor(value: Boolean?) = when(value) { true -> cyan; false -> muted; null -> muted }
-    protected fun flag(v: Boolean?) = when (v) { true -> "Вкл."; false -> "Выкл."; null -> "—" }
-    protected fun cover(c: Canvas, bitmap: Bitmap, frame: RectF): RectF {
-        val scale = maxOf(frame.width()/bitmap.width, frame.height()/bitmap.height)
-        val w = bitmap.width * scale; val h = bitmap.height * scale
-        val rect = RectF(frame.centerX()-w/2, frame.centerY()-h/2, frame.centerX()+w/2, frame.centerY()+h/2)
-        c.save(); c.clipRect(frame); p.reset(); p.isFilterBitmap = true; p.isAntiAlias = true
-        c.drawBitmap(bitmap, null, rect, p); c.restore(); return rect
+    protected fun title(c:Canvas,value:String,x:Float=20f,y:Float=35f){
+        text(c,value,x,y,27f,bright,true);fade(c,x,y+9,100f,3f,red,Color.TRANSPARENT)
     }
-    protected fun fade(c: Canvas, x: Float, y: Float, w: Float, h: Float, start: Int, end: Int, vertical: Boolean = false) {
-        p.reset(); p.shader = LinearGradient(x,y,if(vertical)x else x+w,if(vertical)y+h else y,
-            start,end,Shader.TileMode.CLAMP)
-        c.drawRect(x,y,x+w,y+h,p); p.shader=null
+    protected fun topHairline(c:Canvas,start:Float=300f,y:Float=48f,end:Float=990f){
+        val path=Path().apply{moveTo(start,y);lineTo(652f,y);cubicTo(670f,y,675f,y-13f,695f,y-13f);lineTo(end,y-13f)}
+        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
+        p.shader=LinearGradient(start,y,end,y-13f,intArrayOf(Color.TRANSPARENT,Color.rgb(39,94,105),cyan),floatArrayOf(0f,.42f,1f),Shader.TileMode.CLAMP)
+        p.alpha=85;p.strokeWidth=3.5f;c.drawPath(path,p);p.alpha=255;p.strokeWidth=1f;c.drawPath(path,p);p.shader=null
     }
-    protected fun metric(c: Canvas, label:String, value:String, unit:String, x:Float, y:Float, w:Float, large:Boolean=false) {
-        text(c,label,x,y,16f,muted,maxWidth=w)
-        val sz = if (large) 53f else 32f
-        text(c,value,x,y+sz+7f,sz,bright,true,maxWidth=w)
-        text(c,unit,x,y+sz+25f,14f,muted,maxWidth=w)
+    protected fun separator(c:Canvas,x:Float,y:Float,w:Float){fade(c,x,y,w,.9f,Color.rgb(53,66,69),Color.TRANSPARENT)}
+}
+
+internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveView(context,model){
+    private val car=asset("mazda_states.jpg")
+    private val overheadClosed=asset("mazda_overhead_closed.png")
+    private val overheadOpen=asset("mazda_overhead_open.png")
+    init {contentDescription="Автомобиль: скорость, обороты, двери, багажник, ремни, повороты и параметры поездки"}
+    override fun drawPage(c:Canvas){
+        val movement=model.movement;val engine=model.engine;val device=model.device;val fuel=model.fuel;val sensors=model.sensors;val doors=model.doors
+        val stage=RectF(0f,56f,636f,H-45f)
+        val cellW=car.width/2;val cellH=car.height/2;val pose=model.leftDoorPose?:0
+        val crop=Rect((pose%2)*cellW,(pose/2)*cellH,(pose%2+1)*cellW,(pose/2+1)*cellH)
+        val hero=fit(c,car,stage,crop)
+        fade(c,hero.left,hero.top,hero.width(),min(26f,hero.height()*.10f),bg,Color.TRANSPARENT,true)
+        fade(c,hero.left,hero.bottom-22f,hero.width(),22f,Color.TRANSPARENT,bg,true)
+        fade(c,hero.left,hero.top,25f,hero.height(),bg,Color.TRANSPARENT)
+        fade(c,hero.right-25f,hero.top,25f,hero.height(),Color.TRANSPARENT,bg)
+        fun illuminatedDoor(rear:Boolean){
+            fun x(v:Float)=hero.left+hero.width()*v/630f
+            fun y(v:Float)=hero.top+hero.height()*v/354f
+            val path=Path().apply{
+                if(!rear){moveTo(x(334f),y(153f));cubicTo(x(371f),y(111f),x(426f),y(90f),x(476f),y(88f))
+                    lineTo(x(445f),y(161f));lineTo(x(440f),y(274f));lineTo(x(338f),y(264f))}
+                else if(pose==2){moveTo(x(461f),y(66f));lineTo(x(548f),y(80f));lineTo(x(540f),y(151f));lineTo(x(508f),y(246f));lineTo(x(453f),y(233f))}
+                else{moveTo(x(470f),y(65f));lineTo(x(569f),y(82f));lineTo(x(558f),y(151f));lineTo(x(526f),y(248f));lineTo(x(465f),y(233f))}
+            }
+            p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeJoin=Paint.Join.ROUND;p.strokeCap=Paint.Cap.ROUND
+            p.color=Color.argb(38,255,177,70);p.strokeWidth=5f;c.drawPath(path,p)
+            p.color=Color.argb(195,255,192,103);p.strokeWidth=1.1f;c.drawPath(path,p)
+        }
+        if(doors?.frontLeft==true)illuminatedDoor(false)
+        if(doors?.rearLeft==true)illuminatedDoor(true)
+        title(c,"АВТОМОБИЛЬ")
+        text(c,"Mazda 3 BK",20f,75f,22f,bright,true)
+        text(c,"Хэтчбек · 2007",20f,96f,14f,muted)
+        topHairline(c,310f,48f,802f)
+        val speed=movement?.speed?.takeIf{it.isFinite()}?.roundToInt()?.toString()?:"—"
+        text(c,speed,985f,39f,43f,bright,true,178f,Paint.Align.RIGHT)
+        text(c,"км/ч",985f,56f,13f,muted,false,130f,Paint.Align.RIGHT)
+        fade(c,649f,62f,1f,H-72f,Color.rgb(49,62,66),Color.TRANSPARENT,true)
+        val rightX=664f;val rightEnd=986f
+        val rpmSpace=54f
+        val rowHeight=((H-420f)*.13f+27f).coerceIn(27f,40f)
+        val rowsTop=H-rpmSpace-rowHeight*6f-6f
+        val topY=64f;val topH=(rowsTop-topY-7f).coerceAtLeast(92f)
+        val topW=topH*overheadClosed.width/overheadClosed.height
+        val center=(rightX+rightEnd)/2
+        val topRect=RectF(center-topW/2,topY,center+topW/2,topY+topH)
+        p.reset();p.isAntiAlias=true
+        p.shader=RadialGradient(center,topRect.centerY(),topH*.72f,intArrayOf(Color.argb(37,40,107,117),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+        c.drawRect(rightX,topY,rightEnd,topY+topH,p);p.shader=null
+        drawOverhead(c,topRect,doors)
+        val side1=rightX+32f;val side2=rightEnd-32f
+        glyph(c,AutoGlyph.LEFT,side1,topY+topH*.23f,28f,tone(sensors?.left,AutomotiveColors.green))
+        glyph(c,AutoGlyph.RIGHT,side2,topY+topH*.23f,28f,tone(sensors?.right,AutomotiveColors.green))
+        glyph(c,AutoGlyph.BELT,side1,topY+topH*.72f,30f,tone(sensors?.driverBelt,red))
+        glyph(c,AutoGlyph.BELT,side2,topY+topH*.72f,30f,tone(sensors?.passengerBelt,red))
+        separator(c,rightX,rowsTop,rightEnd-rightX)
+        data class Metric(val icon:AutoGlyph,val label:String,val v:String,val unit:String,val mark:Int=AutomotiveColors.cyan)
+        val metrics=listOf(
+            Metric(AutoGlyph.BATTERY,"Бортсеть",decimal(device?.voltage?.takeIf{it>0}),"В"),
+            Metric(AutoGlyph.THERMOMETER,"На улице",decimal(model.temperature?.outside),"°C",cyan),
+            Metric(AutoGlyph.FUEL,"Запас хода",decimal(movement?.range?.takeIf{it>0},0),"км"),
+            Metric(AutoGlyph.CONSUMPTION,"Средний расход",decimal(fuel?.average?.takeIf{it>0}),"л/100 км"),
+            Metric(AutoGlyph.CONSUMPTION,"Мгнов. расход",decimal(fuel?.current?.takeIf{it>0}),"л/100 км"),
+            Metric(AutoGlyph.COOLANT,"Антифриз",engine?.takeIf{it.running}?.coolant?.toString()?:"—","°C",red))
+        metrics.forEachIndexed{i,m->
+            val y=rowsTop+(i+.5f)*rowHeight
+            glyph(c,m.icon,rightX+13f,y,22f,cyan,m.mark)
+            text(c,m.label,rightX+33f,y+4.5f,14f,muted,false,132f)
+            val shown=if(m.v=="—")"—" else m.v+" "+m.unit
+            text(c,shown,rightEnd,y+6.5f,19f,bright,false,150f,Paint.Align.RIGHT)
+            separator(c,rightX,y+rowHeight/2,rightEnd-rightX)
+        }
+        text(c,engine?.rpm?.toString()?:"—",rightEnd,H-19f,34f,bright,true,290f,Paint.Align.RIGHT)
+        text(c,"об/мин",rightEnd,H-3f,12f,muted,false,125f,Paint.Align.RIGHT)
+        separator(c,18f,H-43f,608f)
+        val signals=listOf(Triple(AutoGlyph.POWER,"ACC",sensors?.acc),Triple(AutoGlyph.ENGINE,"ДВС",engine?.running),
+            Triple(AutoGlyph.BRAKE,"Ручник",sensors?.handbrake),Triple(AutoGlyph.REVERSE,"R",sensors?.reverse))
+        signals.forEachIndexed{i,(g,label,active)->
+            val x=22f+i*153f
+            val col=tone(active,if(i==2 || i==3)amber else cyan)
+            glyph(c,g,x+12f,H-21f,24f,col)
+            text(c,label,x+30f,H-16f,15f,if(active==true)col else muted,false,112f)
+            if(active==null)text(c,"—",x+105f,H-16f,12f,muted)
+        }
+        if(doors==null)text(c,"Состояние дверей —",20f,H-51f,12f,muted)
+    }
+
+    /** Two aligned overhead artworks independently tiled by door state. Each region is drawn once. */
+    private fun drawOverhead(c:Canvas,r:RectF,d:Protocol.Reading.Doors?){
+        fun tile(left:Float,top:Float,right:Float,bottom:Float,opened:Boolean){
+            c.save();c.clipRect(r.left+r.width()*left,r.top+r.height()*top,r.left+r.width()*right,r.top+r.height()*bottom)
+            p.reset();p.isAntiAlias=true;p.isFilterBitmap=true;p.alpha=if(d==null)115 else 255
+            c.drawBitmap(if(opened)overheadOpen else overheadClosed,null,r,p);c.restore()
+        }
+        tile(0f,0f,1f,.305f,false)
+        tile(0f,.305f,.5f,.521f,d?.frontLeft==true)
+        tile(.5f,.305f,1f,.521f,d?.frontRight==true)
+        tile(0f,.521f,.5f,.782f,d?.rearLeft==true)
+        tile(.5f,.521f,1f,.782f,d?.rearRight==true)
+        tile(0f,.782f,1f,1f,d?.trunk==true)
     }
 }
 
-internal class OverviewArtView(context:Context, model:VisualTelemetry) : AutomotiveView(context,model) {
-    init { contentDescription = "Обзор автомобиля: скорость, обороты, поездка, климат и питание" }
-    override fun drawPage(c: Canvas) {
-        val m=model.movement; val e=model.engine; val d=model.device; val f=model.fuel; val cl=model.climate
-        title(c,"Обзор")
-        text(c,"Mazda 3 BK",980f,34f,19f,muted,maxWidth=250f,align=Paint.Align.RIGHT)
-        line(c,20f,52f,980f,52f)
-        // Large numeric instrumentation – no artificial maximum, speed or RPM.
-        card(c,20f,65f,460f,186f)
-        line(c,41f,66f,132f,66f,red,2f)
-        metric(c,"Скорость",m?.speed?.roundToInt()?.toString()?:"—","км/ч",40f,97f,210f,true)
-        metric(c,"Обороты",integer(e?.rpm),"об/мин",264f,97f,195f,true)
-        line(c,250f,86f,250f,175f)
-        line(c,40f,188f,460f,188f)
-        text(c,"Антифриз",40f,218f,15f,muted)
-        text(c,e?.takeIf{it.running}?.let{"${it.coolant} °C"}?:"—",225f,219f,22f,bright,true,100f,Paint.Align.RIGHT)
-        text(c,"Бортсеть",264f,218f,15f,muted)
-        text(c,d?.voltage?.takeIf{it>0}?.let{decimal(it)+" В"}?:"—",459f,219f,22f,bright,true,100f,Paint.Align.RIGHT)
-
-        card(c,496f,65f,484f,186f)
-        line(c,517f,66f,608f,66f,cyan,2f)
-        metric(c,"Запас хода",positive(m?.range,0),"км",516f,97f,215f,true)
-        metric(c,"Средний расход",positive(f?.average),"л/100 км",747f,97f,212f,true)
-        line(c,735f,86f,735f,175f)
-        line(c,516f,188f,960f,188f)
-        text(c,"Мгновенный",516f,218f,15f,muted)
-        text(c,f?.current?.takeIf{it>0}?.let{decimal(it)+" л/100"}?:"—",720f,219f,19f,bright,true,115f,Paint.Align.RIGHT)
-        text(c,"Ср. скорость",747f,218f,15f,muted)
-        text(c,m?.average?.takeIf{it>0}?.let{"$it км/ч"}?:"—",958f,219f,19f,bright,true,108f,Paint.Align.RIGHT)
-        card(c,20f,266f,460f,153f)
-        text(c,"КЛИМАТ",40f,293f,15f,cyan,true)
-        val unit= when { cl?.celsius == true -> "°C"; cl?.fahrenheit == true -> "°F"; else -> "°" }
-        metric(c,"Уставка",decimal(model.setpoint),unit,40f,320f,150f)
-        metric(c,"На улице",decimal(model.temperature?.outside),"°C",200f,320f,130f)
-        text(c,"Вентилятор",342f,322f,15f,muted,maxWidth=120f)
-        text(c,cl?.takeIf{it.on && it.fan in 0..7}?.let{"${it.fan}/7"}?:"—",342f,365f,32f,bright,true)
-        card(c,496f,266f,484f,153f)
-        text(c,"АВТОМОБИЛЬ",516f,293f,15f,cyan,true)
-        val count=model.opened?.count{it.second}
-        text(c,"Двери",516f,322f,16f,muted)
-        text(c,when(count){null->"—";0->"Закрыты";else->"Открыто: $count"},960f,323f,19f,
-            if(count!=null && count>0) amber else bright,true,240f,Paint.Align.RIGHT)
-        text(c,"Двигатель",516f,357f,16f,muted)
-        text(c,e?.let{if(it.running)"Работает" else "Остановлен"}?:"—",960f,358f,19f,activeColor(e?.running),true,260f,Paint.Align.RIGHT)
-        text(c,"ACC",516f,393f,16f,muted)
-        text(c,flag(model.sensors?.acc),960f,394f,19f,activeColor(model.sensors?.acc),true,200f,Paint.Align.RIGHT)
-    }
-}
-
-internal class ClimateArtView(context:Context, model:VisualTelemetry) : AutomotiveView(context,model) {
+internal class ClimateArtView(context:Context,model:VisualTelemetry):AutomotiveView(context,model){
     private val cabin=asset("cabin.jpg")
-    init { contentDescription = "Климат: уставка, наружная температура, вентилятор, направление потока и режимы" }
-
-    override fun drawPage(c:Canvas) {
+    private val plume=asset("airflow.png")
+    private val spriteMatrix=Matrix()
+    init {contentDescription="Климат: заданная температура, вентилятор, направление потока, режимы и наружная температура"}
+    override fun drawPage(c:Canvas){
         val cl=model.climate
-        val frame=RectF(220f,0f,1000f,368f)
-        val r=cover(c,cabin,frame)
-        // The miniature LCD and radio screen are illustration, not a second instrument.
-        c.save(); c.clipRect(frame)
+        val footer=H-62f
+        val imageFrame=RectF(181f,0f,1000f,footer-3f)
+        val r=cover(c,cabin,imageFrame)
+        val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
+        val fan=model.flowFan
+        val tint=AirflowPalette.color(model.setpointCelsius)
+        val unit=when{cl?.fahrenheit==true->"°F";cl?.celsius==true->"°C";else->"°"}
         fun x(v:Float)=r.left+r.width()*v
         fun y(v:Float)=r.top+r.height()*v
-        box(c,x(.471f),y(.284f),r.width()*.086f,r.height()*.029f,Color.rgb(168,13,16),1f)
-        val fan=model.flowFan
-        val screenX=x(.516f); val screenY=y(.411f)
-        val screenRadius=r.width()*.036f
-        if(cl!=null && cl.on) {
-            p.reset(); p.isAntiAlias=true; p.style=Paint.Style.STROKE; p.strokeWidth=2.7f; p.strokeCap=Paint.Cap.ROUND
-            val ring=RectF(screenX-screenRadius,screenY-screenRadius,screenX+screenRadius,screenY+screenRadius)
-            p.color=edge; c.drawArc(ring,190f,160f,false,p)
-            p.color=cyan; c.drawArc(ring,190f,160f*(cl.fan.coerceIn(0,7)/7f),false,p)
-            p.style=Paint.Style.FILL
-            text(c,model.setpoint?.let{decimal(it)+if(cl.fahrenheit)"°F" else "°C"}?:"—",
-                screenX,screenY+9f,12f,bright,true,screenRadius*2,Paint.Align.CENTER)
+        c.save();c.clipRect(imageFrame)
+        box(c,x(.471f),y(.284f),r.width()*.086f,r.height()*.029f,Color.rgb(128,12,16),1f)
+        if(cl?.on==true){
+            val sx=x(.516f);val sy=y(.410f);val radius=r.width()*.033f
+            p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeWidth=2.1f;p.strokeCap=Paint.Cap.ROUND
+            val arc=RectF(sx-radius,sy-radius,sx+radius,sy+radius)
+            p.color=edge;c.drawArc(arc,193f,154f,false,p)
+            if(level!=null){p.color=tint;c.drawArc(arc,193f,154f*level/7f,false,p)}
+            text(c,model.setpoint?.let{decimal(it)+unit}?:"—",sx,sy+9f,12f,bright,true,radius*2,Paint.Align.CENTER)
         }
-        if(fan>0 && cl!=null) {
-            val elapsed=SystemClock.elapsedRealtime()/1000.0
-            fun flow(a:Float,b:Float, dx:Float,dy:Float, bend:Float, spread:Float) {
-                val sx=x(a); val sy=y(b); val ex=x(dx); val ey=y(dy)
-                // Continuous curved ribbons, tapering and fading into the cabin, no dashed outlines.
-                val sway=kotlin.math.sin(elapsed*(1.2+fan*.13)+a*10).toFloat()*3f
-                val spreadLive=spread*(.75f+fan*.065f)
-                // Three overlapping translucent plumes create a luminous soft-edged stream.
-                for(layer in 0..3) {
-                    val width=spreadLive*(1.23f-layer*.24f)
-                    val ribbon=Path().apply {
-                        moveTo(sx-5f+layer*.7f,sy)
-                        cubicTo(sx+bend-9f,sy+(ey-sy)*.33f,ex-width+sway,ey-(ey-sy)*.30f,ex-width+sway,ey)
-                        quadTo(ex+sway,ey+(ey-sy)*.025f,ex+width+sway,ey)
-                        cubicTo(ex+width+sway,ey-(ey-sy)*.30f,sx+bend+9f,sy+(ey-sy)*.33f,sx+5f-layer*.7f,sy)
-                        close()
-                    }
-                    p.reset();p.isAntiAlias=true
-                    p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.argb(39+fan*5+layer*10,51,220,255),
-                        Color.argb(15+fan*3+layer*5,15,181,233),Color.argb(8+fan*2,12,113,166),Color.TRANSPARENT),
-                        floatArrayOf(0f,.36f,.69f,1f),Shader.TileMode.CLAMP)
-                    c.drawPath(ribbon,p);p.shader=null
-                }
-                for(i in -2..2) {
-                    val path=Path().apply {
-                        moveTo(sx+i*1.6f,sy)
-                        cubicTo(sx+bend+i*3f,sy+(ey-sy)*.33f,ex+i*spreadLive*.38f+sway,ey-(ey-sy)*.32f,ex+i*spreadLive*.46f+sway,ey)
-                    }
-                    p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
-                    p.strokeWidth=2f+fan*.16f
-                    p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.argb(180+fan*5,108,238,255),
-                        Color.argb(66+fan*7,42,205,245),Color.TRANSPARENT),floatArrayOf(0f,.48f,1f),Shader.TileMode.CLAMP)
-                    c.drawPath(path,p)
-                    p.shader=null
-                    val measure=PathMeasure(path,false)
-                    val t=((elapsed*(.28+fan*.11)+i*.15+1.0)%1.0).toFloat()
-                    val segment=Path()
-                    val len=measure.length
-                    measure.getSegment(t*len,min(len,(t+.16f)*len),segment,true)
-                    p.color=Color.argb(((1-t)*53+6).toInt(),150,243,255); p.strokeWidth=3f
-                    c.drawPath(segment,p)
-                }
+        if(cl!=null && fan>0){
+            val seconds=SystemClock.elapsedRealtime()/1000.0
+            fun flow(a:Float,b:Float,ex:Float,ey:Float,width:Float,mirror:Boolean=false,offset:Double=0.0){
+                val sx=x(a);val sy=y(b)
+                val phase=seconds*(.50+fan*.18)+offset
+                val dx=x(ex)+sin(phase*.75).toFloat()*2.0f
+                val dy=y(ey)+sin(phase+1.6).toFloat()*2.5f
+                drawPlume(c,sx,sy,dx,dy,width*(.72f+fan*.066f),tint,fan,phase,mirror)
             }
-            if(cl.body) {
-                flow(.17f,.235f,.10f,.71f,-20f,24f)
-                flow(.474f,.218f,.31f,.79f,-18f,37f)
-                flow(.56f,.218f,.72f,.79f,18f,37f)
-                flow(.831f,.233f,.93f,.71f,20f,24f)
+            if(cl.body){
+                flow(.166f,.234f,.083f,.72f,94f,true,.2)
+                flow(.474f,.217f,.325f,.77f,130f,false,.8)
+                flow(.56f,.217f,.714f,.77f,130f,true,1.7)
+                flow(.831f,.234f,.94f,.72f,94f,false,2.4)
             }
-            if(cl.feet) {
-                flow(.438f,.635f,.36f,.745f,-13f,20f)
-                flow(.599f,.635f,.69f,.745f,13f,20f)
+            if(cl.feet){
+                flow(.434f,.629f,.35f,.83f,80f,false,1.0)
+                flow(.60f,.629f,.69f,.83f,80f,true,2.0)
             }
-            if(cl.windshield) {
-                flow(.37f,.082f,.28f,.006f,-15f,22f)
-                flow(.48f,.067f,.43f,.003f,-5f,20f)
-                flow(.57f,.067f,.61f,.003f,5f,20f)
-                flow(.68f,.082f,.77f,.006f,15f,22f)
+            if(cl.windshield){
+                flow(.387f,.10f,.29f,.015f,68f,true,.4)
+                flow(.485f,.078f,.43f,.008f,76f,false,1.2)
+                flow(.56f,.078f,.61f,.008f,76f,true,1.9)
+                flow(.659f,.10f,.76f,.015f,68f,false,2.6)
             }
-            if (isShown && (cl.body || cl.feet || cl.windshield)) postInvalidateDelayed(40L)
+            if(isShown && (cl.body||cl.feet||cl.windshield))postInvalidateDelayed(40L)
         }
         c.restore()
-        fade(c,220f,0f,85f,368f,bg,Color.TRANSPARENT)
-        box(c,0f,0f,220f,368f,bg)
-        val sweep=Path().apply {
-            moveTo(0f,70f); cubicTo(5f,23f,49f,0f,112f,0f)
+        // The illustration is centered with its original aspect ratio; feather the top/bottom edges.
+        fade(c,181f,r.top,819f,15f,bg,Color.TRANSPARENT,true)
+        fade(c,181f,r.bottom-18f,819f,18f,Color.TRANSPARENT,bg,true)
+        fade(c,181f,0f,105f,footer,bg,Color.TRANSPARENT)
+        box(c,0f,0f,181f,footer,bg)
+        val swoop=Path().apply{moveTo(3f,77f);cubicTo(12f,23f,45f,4f,116f,4f)}
+        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeWidth=1.7f;p.strokeCap=Paint.Cap.ROUND
+        p.shader=LinearGradient(3f,77f,116f,4f,intArrayOf(Color.TRANSPARENT,red,Color.TRANSPARENT),floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
+        c.drawPath(swoop,p);p.shader=null
+        title(c,"КЛИМАТ",18f,35f)
+        val tempY=footer*.35f
+        text(c,"Уставка климата",18f,tempY-52f,15f,muted)
+        text(c,model.setpoint?.let{decimal(it)+unit}?:"—",16f,tempY,47f,bright,true,169f)
+        val curve=Path().apply{moveTo(18f,tempY+19f);cubicTo(66f,tempY+3f,127f,tempY+23f,180f,tempY+4f)}
+        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeWidth=2f
+        p.shader=LinearGradient(18f,tempY+19f,180f,tempY+4f,intArrayOf(Color.TRANSPARENT,tint,Color.TRANSPARENT),floatArrayOf(0f,.45f,1f),Shader.TileMode.CLAMP)
+        c.drawPath(curve,p);p.shader=null
+        val fanY=footer*.63f
+        glyph(c,AutoGlyph.FAN,33f,fanY-8f,29f,if(level!=null && level>0)tint else muted)
+        text(c,level?.let{"$it / 7"}?:if(cl?.on==false)"Выкл." else "—",56f,fanY,30f,bright,true,118f)
+        for(i in 0..6)box(c,20f+i*22f,fanY+15f,18f,5f,if(level!=null && i<level)tint else edge,2.5f)
+        separator(c,17f,footer-62f,164f)
+        glyph(c,AutoGlyph.THERMOMETER,30f,footer-32f,24f,muted,cyan)
+        text(c,model.temperature?.outside?.let{decimal(it)+" °C"}?:"—",50f,footer-25f,24f,bright,false,132f)
+        drawClimateFooter(c,footer,cl)
+    }
+
+    private fun drawPlume(c:Canvas,sx:Float,sy:Float,ex:Float,ey:Float,width:Float,tint:Int,fan:Int,phase:Double,mirror:Boolean){
+        val dx=ex-sx;val dy=ey-sy;val length=hypot(dx,dy)
+        if(length<2f)return
+        val nx=dy/length*width*(if(mirror)-1f else 1f)
+        val ny=-dx/length*width*(if(mirror)-1f else 1f)
+        val src=floatArrayOf(plume.width*.5f,plume.height*.047f,plume.width.toFloat(),plume.height*.047f,
+            plume.width*.5f,plume.height*.94f)
+        val dst=floatArrayOf(sx,sy,sx+nx/2,sy+ny/2,ex,ey)
+        spriteMatrix.reset();if(!spriteMatrix.setPolyToPoly(src,0,dst,0,3))return
+        p.reset();p.isAntiAlias=true;p.isFilterBitmap=true;p.colorFilter=PorterDuffColorFilter(tint,PorterDuff.Mode.SRC_IN)
+        p.alpha=(83+fan*17+(sin(phase)*8).roundToInt()).coerceIn(0,255)
+        c.drawBitmap(plume,spriteMatrix,p)
+        // Moving diffuse glow, masked by the same plume; small offscreen drawing layer only.
+        val bounds=RectF(0f,0f,plume.width.toFloat(),plume.height.toFloat());spriteMatrix.mapRect(bounds)
+        val wave=((phase*.20)%1.0).toFloat()
+        val a=(wave-.28f).coerceAtLeast(0f);val b=wave.coerceIn(.02f,.98f);val end=(wave+.28f).coerceAtMost(1f)
+        if(a<b && b<end){
+            val layer=c.saveLayer(bounds,null)
+            p.alpha=60+fan*7;c.drawBitmap(plume,spriteMatrix,p)
+            p.reset();p.shader=LinearGradient(sx,sy,ex,ey,intArrayOf(Color.TRANSPARENT,Color.WHITE,Color.TRANSPARENT),floatArrayOf(a,b,end),Shader.TileMode.CLAMP)
+            p.xfermode=PorterDuffXfermode(PorterDuff.Mode.DST_IN);c.drawRect(bounds,p)
+            p.xfermode=null;p.shader=null;c.restoreToCount(layer)
         }
-        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
-        p.shader=LinearGradient(0f,70f,112f,0f,intArrayOf(Color.TRANSPARENT,Color.rgb(222,48,55),Color.TRANSPARENT),
-            floatArrayOf(0f,.53f,1f),Shader.TileMode.CLAMP)
-        p.strokeWidth=2f;c.drawPath(sweep,p);p.shader=null
-        title(c,"КЛИМАТ",18f,32f)
-        text(c,"Уставка климата",18f,83f,17f,muted)
-        val unit=when { cl?.celsius==true -> "°C"; cl?.fahrenheit==true -> "°F"; else -> "°" }
-        text(c,if(model.setpoint!=null) decimal(model.setpoint)+unit else "—",17f,147f,54f,bright,true,194f)
-        val accentCurve=Path().apply {
-            moveTo(18f,177f);cubicTo(78f,161f,146f,180f,202f,156f)
-        }
-        p.reset();p.isAntiAlias=true;p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND
-        p.shader=LinearGradient(18f,177f,202f,156f,intArrayOf(Color.TRANSPARENT,red,Color.TRANSPARENT),floatArrayOf(0f,.55f,1f),Shader.TileMode.CLAMP)
-        p.strokeWidth=2.4f;c.drawPath(accentCurve,p);p.shader=null
-        text(c,"Вентилятор",18f,212f,17f,muted)
-        val level=cl?.takeIf{it.on && it.fan in 0..7}?.fan
-        text(c,level?.let{"$it / 7"}?:if(cl?.on==false)"Выкл." else "—",18f,255f,38f,bright,true,190f)
-        for(i in 0..6) box(c,18f+i*26f,272f,21f,7f,if(level!=null && i<level)cyan else edge,3.5f)
-        line(c,18f,309f,202f,309f)
-        text(c,"На улице",18f,332f,16f,muted)
-        text(c,model.temperature?.outside?.let{decimal(it)+" °C"}?:"—",18f,362f,27f,bright,true)
-        card(c,0f,376f,1000f,64f)
-        val modes=if(cl?.on==true) listOfNotNull("Лицо".takeIf{cl.body},"Ноги".takeIf{cl.feet},"Стекло".takeIf{cl.windshield}).joinToString(" + ") else ""
-        val source=if(cl?.on==true) listOfNotNull("Салон".takeIf{cl.inside},"Улица".takeIf{cl.outside}).joinToString(" + ") else ""
-        val activeClimate=cl?.takeIf{it.on}
-        val widths=floatArrayOf(106f,135f,135f,250f,208f,166f)
-        val flags=listOf(cl?.on,activeClimate?.auto,activeClimate?.ac,
-            activeClimate?.let{it.body||it.feet||it.windshield},activeClimate?.let{it.inside||it.outside},cl?.rearDefrost)
+    }
+
+    private fun drawClimateFooter(c:Canvas,y:Float,cl:Protocol.Reading.Climate?){
+        fade(c,0f,y,1000f,H-y,Color.rgb(16,19,21),bg,true)
+        separator(c,7f,y,986f)
+        val active=cl?.takeIf{it.on}
+        val cy=y+(H-y)*.51f
+        val modes=active?.let{listOfNotNull("Лицо".takeIf{it.body},"Ноги".takeIf{it.feet},"Стекло".takeIf{it.windshield}).joinToString(" + ")}.orEmpty()
+        val widths=floatArrayOf(90f,145f,140f,255f,220f,150f)
         var at=0f
-        for(i in widths.indices) {
-            val w=widths[i];val color=activeColor(flags[i])
-            val cx=at+if(i==0)w/2 else 25f
-            val cy=408f
-            c.save();c.translate(cx,cy)
-            fun stroke(path:Path, size:Float=2.2f) {
-                p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=size
-                p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND;c.drawPath(path,p)
+        widths.forEachIndexed{i,w->
+            val center=at+w/2
+            when(i){
+                0->glyph(c,AutoGlyph.POWER,center,cy,28f,tone(cl?.on,cyan))
+                1->text(c,"AUTO",center,cy+6f,19f,tone(active?.auto,bright),false,w-12f,Paint.Align.CENTER)
+                2->{glyph(c,AutoGlyph.SNOW,at+30f,cy,29f,tone(active?.ac));text(c,"A/C",at+55f,cy+6f,19f,tone(active?.ac,bright))}
+                3->{
+                    val g=when{active?.body==true->AutoGlyph.FACE;active?.feet==true->AutoGlyph.FEET;else->AutoGlyph.WINDSHIELD}
+                    val valid=active?.let{it.body||it.feet||it.windshield}
+                    glyph(c,g,at+25f,cy,29f,tone(valid,bright),tone(valid,cyan))
+                    text(c,modes.ifEmpty{"—"},at+49f,cy+6f,18f,tone(valid,bright),false,w-55f)
+                }
+                4->{
+                    val g=if(active?.inside==true)AutoGlyph.RECIRC else AutoGlyph.INTAKE
+                    val valid=active?.let{it.inside||it.outside}
+                    glyph(c,g,at+24f,cy,31f,tone(valid,bright))
+                    val label=when{active?.inside==true && active.outside->"Смешанный";active?.inside==true->"Салон";active?.outside==true->"С улицы";else->"—"}
+                    text(c,label,at+49f,cy+6f,18f,tone(valid,bright),false,w-55f)
+                }
+                else->glyph(c,AutoGlyph.REAR_DEFROST,center,cy,30f,tone(cl?.rearDefrost,cyan))
             }
-            when(i) {
-                0 -> {
-                    p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=2.7f;p.strokeCap=Paint.Cap.ROUND
-                    c.drawArc(RectF(-13f,-13f,13f,13f),-53f,286f,false,p)
-                    line(c,0f,-17f,0f,-4f,color,2.7f)
-                }
-                1 -> {
-                    p.reset();p.isAntiAlias=true;p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=2f
-                    c.drawArc(RectF(-13f,-13f,13f,13f),30f,295f,false,p)
-                    stroke(Path().apply{moveTo(-7f,-13f);lineTo(0f,-13f);lineTo(0f,-6f)})
-                }
-                2 -> {
-                    for(j in 0..5) {
-                        c.save();c.rotate(j*60f)
-                        line(c,0f,0f,0f,-15f,color,2f)
-                        line(c,-4f,-9f,0f,-5f,color,1.8f);line(c,4f,-9f,0f,-5f,color,1.8f)
-                        c.restore()
-                    }
-                }
-                3 -> {
-                    circle(c,-3f,-11f,4f,color)
-                    stroke(Path().apply{moveTo(-6f,-5f);lineTo(-1f,6f);lineTo(10f,6f);lineTo(15f,16f)
-                        moveTo(-14f,-1f);lineTo(-10f,12f);lineTo(5f,12f)})
-                    if(activeClimate?.body==true){line(c,-16f,-11f,-8f,-11f,cyan,2f)}
-                    if(activeClimate?.feet==true){line(c,4f,17f,18f,17f,cyan,2f)}
-                    if(activeClimate?.windshield==true){line(c,5f,-13f,15f,-21f,cyan,2f)}
-                }
-                4 -> {
-                    stroke(Path().apply{moveTo(-17f,9f);lineTo(-17f,1f);lineTo(-9f,-4f);lineTo(-4f,-11f)
-                        lineTo(7f,-11f);lineTo(13f,-4f);lineTo(18f,1f);lineTo(18f,9f);close()})
-                    stroke(Path().apply{moveTo(-10f,2f);quadTo(0f,-5f,10f,2f);lineTo(7f,-3f);moveTo(10f,2f);lineTo(5f,5f)})
-                }
-                5 -> {
-                    stroke(Path().apply{moveTo(-16f,-12f);lineTo(16f,-12f);lineTo(14f,12f);lineTo(-14f,12f);close()})
-                    for(j in -1..1) stroke(Path().apply{
-                        val xx=j*7f;moveTo(xx,9f);quadTo(xx-3f,5f,xx,1f);quadTo(xx+3f,-3f,xx,-9f)
-                        moveTo(xx-3f,-6f);lineTo(xx,-9f);lineTo(xx+3f,-6f)
-                    },1.5f)
-                }
-            }
-            c.restore()
-            val label=when(i){0->"";1->"AUTO";2->"A/C";3->modes.ifEmpty{"—"};4->source.ifEmpty{"—"};else->"Стекло"}
-            if(label.isNotEmpty()) text(c,label,at+48f,414f,20f,color,true,w-54f)
-            if(flags[i]==null) circle(c,at+w-9f,388f,2f,muted)
-            if(i<widths.lastIndex)line(c,at+w,389f,at+w,427f)
+            if(i<widths.lastIndex)line(c,at+w,y+16f,at+w,H-16f,edge)
             at+=w
         }
-    }
-}
-
-internal class VehicleArtView(context:Context, model:VisualTelemetry) : AutomotiveView(context,model) {
-    private val car=asset("mazda_states.jpg")
-    private val top=asset("mazda_top.png")
-    init { contentDescription = "Автомобиль: индикация открытых дверей, багажника и сигналов" }
-    override fun drawPage(c:Canvas) {
-        val doors=model.doors; val sensors=model.sensors
-        val frame=RectF(0f,0f,641f,360f)
-        val pose=model.leftDoorPose ?: 0
-        val w=car.width/2; val h=car.height/2
-        val src=Rect((pose%2)*w,(pose/2)*h,(pose%2+1)*w,(pose/2+1)*h)
-        p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true
-        c.drawBitmap(car,src,frame,p)
-        fade(c,0f,0f,641f,23f,bg,Color.TRANSPARENT,true)
-        fade(c,0f,326f,641f,34f,Color.TRANSPARENT,bg,true)
-        if(doors==null) text(c,"Состояние дверей неизвестно",20f,349f,15f,muted,maxWidth=590f)
-        title(c,"АВТОМОБИЛЬ")
-        text(c,"Mazda 3 BK · 2007",20f,66f,17f,muted)
-        card(c,0f,360f,641f,80f)
-        val e=model.engine;val s=model.sensors
-        val flags=listOf("ACC" to s?.acc,"ДВС" to e?.running,"Ручник" to s?.handbrake,"Задний ход" to s?.reverse)
-        flags.forEachIndexed{ i, (name,value) ->
-            val x=15f+i*158
-            circle(c,x+6,384f,4f,if(value==true) if(i>=2)amber else cyan else edge)
-            text(c,name,x+16,390f,15f,muted,maxWidth=135f)
-            text(c,flag(value),x+16,420f,22f,if(value==true && i>=2)amber else activeColor(value),true,135f)
-        }
-
-        line(c,652f,15f,652f,425f)
-        // A larger, unlabelled top view; all four doors and the tailgate are independent.
-        p.reset();p.isAntiAlias=true
-        p.shader=RadialGradient(828f,119f,125f,intArrayOf(Color.argb(65,31,103,118),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
-        c.drawRect(665f,0f,990f,238f,p);p.shader=null
-        c.save(); c.translate(743f,1f); c.scale(1.25f,1.25f)
-        drawSchematic(c,doors,0f,0f)
-        c.restore()
-        line(c,669f,238f,990f,238f)
-        fun status(label:String,value:String,y:Float){
-            text(c,label,669f,y,17f,muted,maxWidth=180f)
-            text(c,value,990f,y,24f,bright,true,138f,Paint.Align.RIGHT)
-            line(c,669f,y+14,990f,y+14)
-        }
-        status("Бортсеть",model.device?.voltage?.takeIf{it>0}?.let{decimal(it)+" В"}?:"—",272f)
-        status("На улице",model.temperature?.outside?.let{decimal(it)+" °C"}?:"—",316f)
-        status("Запас хода",model.movement?.range?.takeIf{it>0}?.let{decimal(it,0)+" км"}?:"—",360f)
-        text(c,"Сигналы ремней · В / П",669f,394f,15f,muted,maxWidth=190f)
-        text(c,sensors?.let {"${flag(it.driverBelt)} / ${flag(it.passengerBelt)}"}?:"—",990f,394f,16f,bright,true,130f,Paint.Align.RIGHT)
-        text(c,"Повороты",669f,421f,15f,muted)
-        text(c,sensors?.let{signal -> listOfNotNull("←".takeIf{signal.left},"→".takeIf{signal.right}).joinToString(" ").ifEmpty{"Выкл."}}?:"—",
-            990f,421f,18f,activeColor(sensors?.let{it.left||it.right}),true,100f,Paint.Align.RIGHT)
-    }
-
-    /** Realistic overhead illustration, dynamic independent door markers. Front is up. */
-    private fun drawSchematic(c:Canvas,d:Protocol.Reading.Doors?,x:Float,y:Float) {
-        c.save(); c.translate(x,y)
-        val rect=RectF(0f,0f,137f,188f)
-        p.reset(); p.isAntiAlias=true; p.isFilterBitmap=true; p.alpha=if(d==null)125 else 255
-        c.drawBitmap(top,null,rect,p)
-        fun openDoor(left:Boolean,front:Boolean,open:Boolean?) {
-            if(open!=true) return
-            val hinge=if(left)32f else 105f
-            val yy=if(front)70f else 107f
-            val side=if(left)-1f else 1f
-            c.save(); c.rotate(if(left)48f else -48f,hinge,yy)
-            val door=Path().apply {
-                moveTo(hinge,yy); lineTo(hinge+side*8f,yy+4f)
-                quadTo(hinge+side*11f,yy+21f,hinge+side*5f,yy+32f)
-                lineTo(hinge,yy+34f); close()
-            }
-            p.reset(); p.isAntiAlias=true
-            p.shader=LinearGradient(hinge,yy,hinge+side*10,yy+34f,Color.rgb(70,35,39),Color.rgb(135,76,43),Shader.TileMode.CLAMP)
-            c.drawPath(door,p);p.shader=null
-            p.style=Paint.Style.STROKE;p.strokeJoin=Paint.Join.ROUND;p.strokeWidth=4f;p.color=Color.argb(58,255,170,72)
-            c.drawPath(door,p);p.strokeWidth=1.6f;p.color=amber;c.drawPath(door,p)
-            c.restore()
-        }
-        openDoor(true,true,d?.frontLeft);openDoor(false,true,d?.frontRight)
-        openDoor(true,false,d?.rearLeft);openDoor(false,false,d?.rearRight)
-        fun hatch(open:Boolean?) {
-            if(open!=true)return
-            val yy=160f
-            val path=Path().apply {
-                moveTo(44f,yy+7);quadTo(68f,yy-3,92f,yy+7)
-                lineTo(95f,yy+23f);quadTo(68f,yy+30f,41f,yy+23f);close()
-            }
-            p.reset();p.isAntiAlias=true;p.color=Color.argb(86,255,183,81);c.drawPath(path,p)
-            p.color=amber;p.style=Paint.Style.STROKE;p.strokeWidth=2f;c.drawPath(path,p)
-        }
-        hatch(d?.trunk)
-        c.restore()
     }
 }

@@ -43,7 +43,6 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var logScroll: ScrollView
     private lateinit var board: LinearLayout
     private val visual = VisualTelemetry()
-    private lateinit var dashboard: OverviewArtView
     private lateinit var climateView: ClimateArtView
     private lateinit var vehicleView: VehicleArtView
     private lateinit var connection: LinearLayout
@@ -53,8 +52,8 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var savedConnectButton: Button
     private lateinit var forgetButton: Button
     private lateinit var autoSwitch: Switch
-    private val pageButtons = linkedMapOf<Int, Button>()
-    private var selectedPage = 0
+    private val pageButtons = linkedMapOf<Int, ImageButton>()
+    private var selectedPage = 6
     private val prefs by lazy { getSharedPreferences("pjcan_connection", MODE_PRIVATE) }
     private var savedAddress: String? = null
     private var savedName: String? = null
@@ -126,20 +125,40 @@ class MainActivity : Activity(), BleClient.Listener {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
     private fun darkCard(radius:Int=12) = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(17,28,33),Color.rgb(8,15,19))
-    ).apply {
-        cornerRadius=dp(radius).toFloat()
-        setStroke(dp(1),AutomotiveColors.edge)
-    }
+        GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(17,20,22),Color.rgb(10,12,13))
+    ).apply { cornerRadius=dp(radius).toFloat() }
     private fun controlBackground(): StateListDrawable = StateListDrawable().apply {
-        addState(intArrayOf(-android.R.attr.state_enabled),rounded(panel).apply { setStroke(dp(1),Color.rgb(25,39,44)) })
-        addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(23,63,69)).apply { setStroke(dp(1),accent) })
-        addState(intArrayOf(),darkCard(8))
+        addState(intArrayOf(-android.R.attr.state_enabled),rounded(Color.rgb(13,15,16),8))
+        addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(35,47,50),8))
+        addState(intArrayOf(),rounded(surface,8))
     }
     private fun sectionHeading(label:String): LinearLayout = column().apply {
-        addView(text(label,15f).apply { setTypeface(typeface,Typeface.BOLD) })
+        addView(text(label,16f,AutomotiveColors.bright).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) })
         addView(View(this@MainActivity).apply { background=rounded(AutomotiveColors.red,1) },
             LinearLayout.LayoutParams(dp(27),dp(2)).apply { topMargin=dp(5);bottomMargin=dp(7) })
+    }
+    private fun pageHeader(label:String):LinearLayout=LinearLayout(this).apply {
+        orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+        val title=column().apply {
+            addView(text(label,18f,AutomotiveColors.bright).apply {typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)})
+            addView(View(this@MainActivity).apply {background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(AutomotiveColors.red,Color.TRANSPARENT))}, LinearLayout.LayoutParams(dp(54),dp(2)).apply {topMargin=dp(3)})
+        }
+        addView(title,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(10)})
+        addView(object:View(this@MainActivity){
+            private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(canvas:android.graphics.Canvas){
+                if(width<=0 || height<=0)return
+                val w=width.toFloat();val h=height.toFloat()
+                val path=android.graphics.Path().apply{moveTo(0f,h*.65f);lineTo(w*.68f,h*.65f)
+                    cubicTo(w*.72f,h*.65f,w*.72f,h*.35f,w*.76f,h*.35f);lineTo(w,h*.35f)}
+                paint.style=android.graphics.Paint.Style.STROKE;paint.strokeWidth=dp(1).toFloat()
+                paint.shader=android.graphics.LinearGradient(0f,0f,w,0f,intArrayOf(Color.TRANSPARENT,Color.rgb(44,100,110),accent),
+                    floatArrayOf(0f,.65f,1f),android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawPath(path,paint)
+            }
+        },LinearLayout.LayoutParams(0,dp(22),1f))
+        setPadding(dp(6),dp(5),dp(8),dp(9))
     }
     private fun styleDialog(dialog: AlertDialog) {
         dialog.window?.setBackgroundDrawable(darkCard(14))
@@ -154,6 +173,7 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun action(label: String, click: () -> Unit): Button =
         Button(this).apply {
             text = label; isAllCaps = false; textSize = 14f
+            typeface=Typeface.create("sans-serif",Typeface.NORMAL)
             minHeight = dp(44); minimumHeight = dp(44)
             setPadding(dp(5), dp(2), dp(5), dp(2))
             backgroundTintList = null
@@ -173,7 +193,7 @@ class MainActivity : Activity(), BleClient.Listener {
             })
         }
     private fun LinearLayout.addAction(b: Button) {
-        addView(b, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(3) })
+        addView(b, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(5) })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -188,47 +208,48 @@ class MainActivity : Activity(), BleClient.Listener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(bg)
-            setPadding(dp(5), dp(4), dp(6), dp(4))
+            setPadding(dp(3), dp(1), dp(5), dp(3))
         }
-        val rail = column().apply {
-            background = darkCard(12)
-            setPadding(dp(4), dp(5), dp(4), dp(5))
+        val rail=column().apply{
+            setBackgroundColor(bg)
+            setPadding(dp(2),0,dp(2),dp(2))
         }
-        status = text("●", 18f, AutomotiveColors.red).apply {
-            gravity=Gravity.CENTER
+        status=text("●",15f,AutomotiveColors.red).apply{
+            gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
             contentDescription="Отключено"
             setOnClickListener {
                 Toast.makeText(this@MainActivity, "${connectionStatus.text} · ${modeText.text}", Toast.LENGTH_SHORT).show()
             }
         }
-        rail.addView(status,LinearLayout.LayoutParams(-1,dp(23)))
-        val labels = listOf(0 to "Обзор", 5 to "Климат", 6 to "Авто", 1 to "Данные",
-            2 to "БК / часы", 3 to "Связь", 4 to "Журнал")
-        labels.forEach { (index, label) ->
-            val button = action(label) { showPage(index) }.apply {
-                setPadding(dp(2),dp(2),dp(2),dp(2))
-                gravity = Gravity.CENTER
-                minHeight = 0; minimumHeight = 0
-                fit(this, 9, 12)
-                compoundDrawablePadding = dp(2)
+        rail.addView(status,LinearLayout.LayoutParams(-1,dp(18)))
+        val labels=listOf(6 to "Авто",5 to "Климат",1 to "Данные",2 to "БК / часы",3 to "Связь",4 to "Журнал")
+        labels.forEach{(index,label)->
+            val button=ImageButton(this).apply{
+                contentDescription=label
+                if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=label
+                scaleType=ImageView.ScaleType.CENTER
+                setPadding(0,0,0,0);backgroundTintList=null;stateListAnimator=null;elevation=0f
+                minimumHeight=0;minimumWidth=0
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener{showPage(index)}
             }
-            pageButtons[index] = button
-            rail.addView(button, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(4) })
+            pageButtons[index]=button
+            rail.addView(button,LinearLayout.LayoutParams(-1,0,1f).apply{bottomMargin=dp(3)})
         }
-        root.addView(rail, LinearLayout.LayoutParams(dp(96), -1).apply { marginEnd = dp(6) })
+        root.addView(rail,LinearLayout.LayoutParams(dp(66),-1))
+        root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.5.1",12f,muted),10,12,2)
+        versionText = fit(text("v0.6.0",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this)
-        dashboard = OverviewArtView(this, visual)
-        body.addView(dashboard, FrameLayout.LayoutParams(-1, -1))
         climateView = ClimateArtView(this, visual)
         body.addView(climateView, FrameLayout.LayoutParams(-1, -1))
         vehicleView = VehicleArtView(this, visual)
         body.addView(vehicleView, FrameLayout.LayoutParams(-1, -1))
         board = column()
+        board.addView(pageHeader("ДАННЫЕ"),LinearLayout.LayoutParams(-1,-2))
         // Four columns × two equally sized rows, constrained by the actual app viewport.
         val groups = listOf(
             listOf(Protocol.Query.ENGINE to "Двигатель", Protocol.Query.FUEL to "Топливо",
@@ -258,6 +279,7 @@ class MainActivity : Activity(), BleClient.Listener {
             setTextIsSelectable(false)
         }
         logScroll = ScrollView(this).apply { addView(logText); isFillViewport = true }
+        journal.addView(pageHeader("ЖУРНАЛ"),LinearLayout.LayoutParams(-1,-2))
         journal.addView(text("Последние 36 строк • копирование всего журнала (до 700 строк)", 12f, muted))
         journal.addView(logScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         journal.addView(buttonRow(action("Копировать") { copyLog() }, action("Очистить") {
@@ -272,14 +294,15 @@ class MainActivity : Activity(), BleClient.Listener {
             log("Размер окна: ${root.width}×${root.height}px; область вкладок: ${body.width}×${body.height}px; density=${resources.displayMetrics.density}; fontScale=${resources.configuration.fontScale}")
         }
         state(BleClient.State.IDLE)
-        showPage(if (savedAddress == null) 3 else 0)
+        showPage(6)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.5.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.6.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
     private fun createConnectionPage(): LinearLayout {
-        val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val page=column().apply{addView(pageHeader("СВЯЗЬ"),LinearLayout.LayoutParams(-1,-2))}
+        val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL }
         fun panelColumn(title: String): LinearLayout = column().apply {
             background = darkCard()
             setPadding(dp(10), dp(9), dp(10), dp(9))
@@ -329,8 +352,8 @@ class MainActivity : Activity(), BleClient.Listener {
         middle.addView(autoSwitch)
         savedText = fit(text("", 13f, AutomotiveColors.bright), 10, 13, 3).apply { gravity=Gravity.CENTER_VERTICAL }
         retryText = fit(text("", 12f, muted), 10, 12, 3).apply { gravity=Gravity.TOP }
-        middle.addView(savedText, LinearLayout.LayoutParams(-1, 0, 1f))
-        middle.addView(retryText, LinearLayout.LayoutParams(-1, 0, 1f))
+        middle.addView(savedText, LinearLayout.LayoutParams(-1, dp(64)).apply{topMargin=dp(6)})
+        middle.addView(retryText, LinearLayout.LayoutParams(-1, dp(58)).apply{topMargin=dp(5)})
         forgetButton = action("Забыть устройство") {
             cancelRetry()
             reconnect.pause()
@@ -358,11 +381,12 @@ class MainActivity : Activity(), BleClient.Listener {
         for (button in listOf(queryButton, snapshotButton, liveButton)) right.addAction(button)
         right.addView(modeText,LinearLayout.LayoutParams(-1,dp(49)).apply { topMargin=dp(6) })
         right.addView(fit(text("Чтение запускается при соединении. В фоне BLE освобождается.", 12f, muted), 10, 12, 3),
-            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(4) })
         listOf(left, middle, right).forEachIndexed { index, view ->
             columns.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(6) })
         }
-        return columns
+        page.addView(columns,LinearLayout.LayoutParams(-1,0,1f))
+        return page
     }
 
     private fun updateConnectionInfo() {
@@ -442,7 +466,7 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         updateButtons()
         updateConnectionInfo()
-        if (openDashboardOnVerified && selectedPage == 3) showPage(0)
+        if (openDashboardOnVerified && selectedPage == 3) showPage(6)
         openDashboardOnVerified = false
     }
 
@@ -464,7 +488,7 @@ class MainActivity : Activity(), BleClient.Listener {
                 styleDialog(dialog)
             }
         }
-        c.addView(fit(text(heading, 14f, accent).apply { setTypeface(typeface, Typeface.BOLD) }, 10, 14),
+        c.addView(fit(text(heading, 14f, AutomotiveColors.bright).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) }, 10, 14),
             LinearLayout.LayoutParams(-1, dp(19)))
         c.addView(View(this).apply { setBackgroundColor(AutomotiveColors.edge) },
             LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin=dp(4) })
@@ -477,7 +501,6 @@ class MainActivity : Activity(), BleClient.Listener {
     }
 
     private fun refreshVisuals() {
-        if (::dashboard.isInitialized && dashboard.visibility == View.VISIBLE) dashboard.invalidate()
         if (::climateView.isInitialized && climateView.visibility == View.VISIBLE) climateView.invalidate()
         if (::vehicleView.isInitialized && vehicleView.visibility == View.VISIBLE) vehicleView.invalidate()
     }
@@ -497,6 +520,7 @@ class MainActivity : Activity(), BleClient.Listener {
             background = rounded(bg)
             setPadding(dp(7), dp(5), dp(7), dp(5))
         }
+        layout.addView(pageHeader("БК / ЧАСЫ"),LinearLayout.LayoutParams(-1,-2))
         val strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         controlStatus = fit(text("Запусти наблюдение на стоянке.", 13f, muted), 10, 13, 2)
         strip.addView(controlStatus, LinearLayout.LayoutParams(0, dp(44), 2f))
@@ -530,7 +554,7 @@ class MainActivity : Activity(), BleClient.Listener {
         listOf(clock, adjust, trip).forEachIndexed { index, view ->
             group.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(5) })
         }
-        layout.addView(group, LinearLayout.LayoutParams(-1, 0, 1f))
+        layout.addView(group, LinearLayout.LayoutParams(-1, 0, 1f).apply{topMargin=dp(5);bottomMargin=dp(6)})
         layout.addView(fit(text("Только на стоянке. Команды удержания выполняются с задержкой.", 12f, muted), 10, 12),
             LinearLayout.LayoutParams(-1, dp(18)))
         return layout
@@ -551,25 +575,18 @@ class MainActivity : Activity(), BleClient.Listener {
 
     private fun showPage(page: Int) {
         selectedPage = page
-        dashboard.visibility = if (page == 0) View.VISIBLE else View.GONE
         board.visibility = if (page == 1) View.VISIBLE else View.GONE
         controls.visibility = if (page == 2) View.VISIBLE else View.GONE
         connection.visibility = if (page == 3) View.VISIBLE else View.GONE
         journal.visibility = if (page == 4) View.VISIBLE else View.GONE
         climateView.visibility = if (page == 5) View.VISIBLE else View.GONE
         vehicleView.visibility = if (page == 6) View.VISIBLE else View.GONE
-        pageButtons.forEach { (i, b) ->
-            val selected = page == i
-            val tone = if (selected) accent else muted
-            b.backgroundTintList = null
-            b.background = if(selected) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(18,67,75),Color.rgb(10,28,33))).apply {
-                cornerRadius=dp(9).toFloat()
-                setStroke(dp(1),Color.rgb(52,121,130))
-            } else rounded(Color.TRANSPARENT,9)
-            b.stateListAnimator=null
-            b.setTextColor(tone)
-            b.setCompoundDrawablesWithIntrinsicBounds(null, NavGlyph(i, dp(22), tone), null, null)
+        pageButtons.forEach { (i,b)->
+            val selected=page==i
+            val tone=if(selected)AutomotiveColors.bright else muted
+            b.background=if(selected)RailSelection() else rounded(Color.TRANSPARENT,9)
+            b.setImageDrawable(NavGlyph(i,dp(32),tone))
+            b.isSelected=selected
         }
         uiHandler.removeCallbacks(journalRefresh)
         journalRefreshPending = false
@@ -582,7 +599,7 @@ class MainActivity : Activity(), BleClient.Listener {
         uiHandler.removeCallbacks(initialRead)
         clearReadings()
         modeText.text = "Чтение…"
-        if (changePage) showPage(0)
+        if (changePage) showPage(6)
         client.startTelemetry(continuous)
         if (!active) modeText.text = "Чтение не начато — см. журнал"
     }
@@ -701,7 +718,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.5.1"
+            versionText.text = "v0.6.0"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -748,7 +765,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.5.1"
+            versionText.text = "PJCAN $reading  ·  v0.6.0"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
