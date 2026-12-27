@@ -167,7 +167,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val brand = text("PJCAN / CC4   ·   Mazda 3 BK", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
         head.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         status = text("Отключено", 13f, muted)
-        versionText = text("v0.4.1", 11f, muted)
+        versionText = text("v0.4.2", 11f, muted)
         head.addView(status)
         head.addView(versionText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
         root.addView(head, LinearLayout.LayoutParams(-1, dp(24)).apply { bottomMargin = dp(3) })
@@ -226,7 +226,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(if (savedAddress == null) 3 else 0)
         onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.4.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.4.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -324,6 +324,7 @@ class MainActivity : Activity(), BleClient.Listener {
             savedAddress == null -> "Выбери PJCAN при первом подключении"
             reconnect.paused -> "Приостановлено до ручного подключения"
             !permissionsGranted() -> "Нажми «Подключить сохранённый» и разреши Bluetooth"
+            currentState == BleClient.State.AUTO_SCANNING -> "Ищем сохранённый PJCAN в эфире…"
             retryPending -> "Ожидаем повторного подключения…"
             else -> "Автоподключение только при открытом приложении"
         }
@@ -594,6 +595,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val message = when (state) {
             BleClient.State.IDLE -> "Отключено"
             BleClient.State.SCANNING -> "Поиск PJCAN…"
+            BleClient.State.AUTO_SCANNING -> "Автопоиск PJCAN…"
             BleClient.State.CONNECTING -> "Подключение…"
             BleClient.State.DISCOVERING -> "Обнаружение GATT…"
             BleClient.State.MTU -> "Согласование MTU…"
@@ -625,7 +627,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.4.1"
+            versionText.text = "v0.4.2"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -670,7 +672,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.4.1"
+            versionText.text = "PJCAN $reading  ·  v0.4.2"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }

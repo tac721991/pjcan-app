@@ -27,7 +27,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun onboardResult(message: String)
     }
 
-    enum class State { IDLE, SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
+    enum class State { IDLE, SCANNING, AUTO_SCANNING, CONNECTING, DISCOVERING, MTU, SUBSCRIBING, SETTLING, READY, QUERYING, STREAM_START, STREAMING, STREAM_STOP }
     private val handler = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var currentGatt: BluetoothGatt? = null
@@ -193,8 +193,27 @@ class BleClient(private val context: Context, private val listener: Listener) {
         timer = Runnable { timer = null; action() }.also { handler.postDelayed(it, ms) }
     }
 
-    fun scan() {
+    fun scan() = startScan(null)
+
+    /**
+     * CC4 connects reliably to the BluetoothDevice returned by a live scan.
+     * A direct getRemoteDevice(address) attempt can stall on this head unit.
+     * Keep the manual scan and the targeted reconnect independent.
+     */
+    fun connectSaved(address: String) {
         if (state != State.IDLE) return
+        if (!BluetoothAdapter.checkBluetoothAddress(address)) {
+            log("Автоподключение: некорректный адрес PJCAN")
+            setState(State.IDLE)
+            return
+        }
+        startScan(address)
+    }
+
+    private fun startScan(targetAddress: String?) {
+        if (state != State.IDLE) return
+        val scanState = if (targetAddress == null) State.SCANNING else State.AUTO_SCANNING
+        val duration = if (targetAddress == null) 15_000L else SavedScan.TIMEOUT_MS
         try {
             val a = adapter ?: error("Bluetooth недоступен")
             check(a.isEnabled) { "Включи Bluetooth в настройках устройства" }
@@ -202,57 +221,68 @@ class BleClient(private val context: Context, private val listener: Listener) {
             val cb = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
                     handler.post {
-                        if (scanCallback !== this || state != State.SCANNING) return@post
-                        val name = result.scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull()
-                        if (name?.startsWith("PJCAN", ignoreCase = true) == true) {
-                            listener.found(result.device, name, result.rssi)
+                        if (scanCallback !== this || state != scanState) return@post
+                        if (targetAddress != null) {
+                            // Accept only the exact user-selected MAC. Name alone is not identity.
+                            if (SavedScan.matches(targetAddress, result.device.address)) {
+                                log("Автопоиск: найден сохранённый PJCAN, RSSI=${result.rssi} dBm")
+                                // No transient IDLE callback: keep the prepared telemetry session
+                                // and do not schedule another retry between scan and connection.
+                                connect(result.device)
+                            }
+                        } else {
+                            val name = result.scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull()
+                            if (name?.startsWith("PJCAN", ignoreCase = true) == true) {
+                                listener.found(result.device, name, result.rssi)
+                            }
                         }
                     }
                 }
                 override fun onScanFailed(errorCode: Int) {
-                    handler.post { if (scanCallback === this) { log("Ошибка сканирования: $errorCode"); stopScan() } }
+                    handler.post {
+                        if (scanCallback === this && state == scanState) {
+                            log("Ошибка сканирования: $errorCode")
+                            stopScan()
+                        }
+                    }
                 }
             }
             scanner = s
             scanCallback = cb
-            setState(State.SCANNING)
-            log("Поиск PJCAN, 15 сек.")
+            setState(scanState)
+            log(if (targetAddress == null) "Поиск PJCAN, 15 сек."
+                else "Автопоиск сохранённого PJCAN $targetAddress, до ${duration / 1000} сек.")
+            // Use the same scan mode as the proven manual flow; filter by exact MAC locally.
             s.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
-            timeout(15_000) { stopScan() }
+            timeout(duration) {
+                if (state == State.AUTO_SCANNING) log("Автопоиск: сохранённый PJCAN пока не обнаружен")
+                stopScan()
+            }
         } catch (e: Exception) {
             log("Ошибка сканирования: $e")
-            stopScan()
+            if (state == scanState) stopScan()
+            else setState(State.IDLE) // Bluetooth may not be ready yet. Permit a scheduled retry.
         }
     }
 
     fun stopScan() {
-        if (state != State.SCANNING) return
+        if (state != State.SCANNING && state != State.AUTO_SCANNING) return
+        finishScan()
+        setState(State.IDLE)
+    }
+
+    private fun finishScan() {
         cancelTimer()
         val cb = scanCallback
         scanCallback = null
         if (cb != null) runCatching { scanner?.stopScan(cb) }.onFailure { log("stopScan: $it") }
         scanner = null
         log("Поиск завершён")
-        setState(State.IDLE)
-    }
-
-    /** Reconnect only to an address explicitly selected by the user. The full PJCAN handshake is repeated. */
-    fun connectSaved(address: String) {
-        if (state != State.IDLE) return
-        try {
-            val a = adapter ?: error("Bluetooth недоступен")
-            check(a.isEnabled) { "Включи Bluetooth" }
-            check(BluetoothAdapter.checkBluetoothAddress(address)) { "Некорректный адрес PJCAN" }
-            connect(a.getRemoteDevice(address))
-        } catch (e: Exception) {
-            log("Автоподключение: $e")
-            setState(State.IDLE)
-        }
     }
 
     fun connect(device: BluetoothDevice) {
-        if (state == State.SCANNING) stopScan()
-        if (state != State.IDLE) return
+        if (state != State.IDLE && state != State.SCANNING && state != State.AUTO_SCANNING) return
+        if (state == State.SCANNING || state == State.AUTO_SCANNING) finishScan()
         try {
             characteristic = null
             mtuSize = 23
@@ -710,7 +740,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
 
     private fun closeNow(reason: String) {
-        if (state == State.SCANNING) { stopScan(); return }
+        if (state == State.SCANNING || state == State.AUTO_SCANNING) { log(reason); stopScan(); return }
         cancelTimer()
         cancelOnboardTimer()
         handler.removeCallbacks(cooldownRefresh)
