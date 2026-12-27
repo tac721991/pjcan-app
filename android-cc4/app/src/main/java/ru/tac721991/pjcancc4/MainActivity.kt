@@ -3,6 +3,7 @@ package ru.tac721991.pjcancc4
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -22,7 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Foreground read-only telemetry and native BLE diagnostics. */
+/** Foreground telemetry, native BLE diagnostics, and manual onboard-display controls. */
 @SuppressLint("MissingPermission")
 class MainActivity : Activity(), BleClient.Listener {
     private lateinit var client: BleClient
@@ -39,6 +40,12 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var logScroll: ScrollView
     private lateinit var board: ScrollView
     private lateinit var journal: LinearLayout
+    private lateinit var controls: ScrollView
+    private lateinit var controlStatus: TextView
+    private lateinit var controlResult: TextView
+    private lateinit var checkControlButton: Button
+    private val controlButtons = mutableListOf<Button>()
+    private var copyingLog = false
     private val devices = LinkedHashMap<String, Button>()
     private val entries = ArrayDeque<String>()
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -102,7 +109,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("Телеметрия  •  v0.2.1", 13f, muted))
+        head.addView(text("PJCAN • v0.3.0", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -124,13 +131,13 @@ class MainActivity : Activity(), BleClient.Listener {
         for (b in listOf(scanButton, queryButton, snapshotButton, liveButton, disconnectButton)) left.addAction(b)
         deviceList = column()
         left.addView(deviceList)
-        left.addView(text("Только чтение. Настройки и команды автомобилю не отправляются.", 12f, muted),
+        left.addView(text("Телеметрия — чтение. Команды часов и БК только во вкладке управления.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         val leftScroll = ScrollView(this).apply { isFillViewport = true; addView(left) }
         content.addView(leftScroll, LinearLayout.LayoutParams(0, -1, 3f).apply { marginEnd = dp(9) })
 
         val right = column().apply { setPadding(0, 0, 0, 0) }
-        right.addView(buttonRow(action("Показания") { showJournal(false) }, action("Журнал BLE") { showJournal(true) }))
+        right.addView(buttonRow(action("Показания") { showPage(0) }, action("Управление") { showPage(1) }, action("Журнал BLE") { showPage(2) }))
         modeText = text("Данные ещё не получены", 13f, muted)
         right.addView(modeText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5); bottomMargin = dp(5) })
 
@@ -151,15 +158,20 @@ class MainActivity : Activity(), BleClient.Listener {
         board = ScrollView(this).apply { addView(boardColumns); isFillViewport = true }
         body.addView(board, FrameLayout.LayoutParams(-1, -1))
 
+        controls = createControlPage()
+        body.addView(controls, FrameLayout.LayoutParams(-1, -1))
+        controls.visibility = View.GONE
+
         journal = column().apply {
             background = rounded(panel)
             setPadding(dp(9), dp(7), dp(9), dp(7))
         }
         logText = text("", 12f, Color.rgb(209, 224, 235)).apply {
             typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
+            setTextIsSelectable(false)
         }
         logScroll = ScrollView(this).apply { addView(logText); isFillViewport = true }
+        journal.addView(text("Последние 36 строк • копирование всего журнала (до 700 строк)", 12f, muted))
         journal.addView(logScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         journal.addView(buttonRow(action("Копировать") { copyLog() }, action("Очистить") {
             entries.clear(); logText.text = ""
@@ -171,7 +183,8 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(7) })
         setContentView(root)
         state(BleClient.State.IDLE)
-        log("PJCAN CC4 0.2.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        onboardControls(false, false, "Запусти наблюдение на стоящем автомобиле.")
+        log("PJCAN CC4 0.3.0, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -195,18 +208,73 @@ class MainActivity : Activity(), BleClient.Listener {
         }
     }
 
-    private fun showJournal(show: Boolean) {
-        board.visibility = if (show) View.GONE else View.VISIBLE
-        journal.visibility = if (show) View.VISIBLE else View.GONE
+    private fun createControlPage(): ScrollView {
+        val layout = column().apply {
+            background = rounded(panel)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        controlStatus = text("Запусти наблюдение на стоящем автомобиле.", 14f, muted)
+        layout.addView(controlStatus)
+        checkControlButton = action("Проверить модель БК") { client.checkOnboard() }
+        layout.addAction(checkControlButton)
+        controlResult = text("Команды ещё не отправлялись", 13f, muted)
+        layout.addView(controlResult, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val group = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val clock = column().apply { background = rounded(bg); setPadding(dp(8), dp(7), dp(8), dp(7)) }
+        val trip = column().apply { background = rounded(bg); setPadding(dp(8), dp(7), dp(8), dp(7)) }
+        group.addView(clock, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+        group.addView(trip, LinearLayout.LayoutParams(0, -2, 1f))
+        layout.addView(group, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        fun command(button: Protocol.OnboardButton, label: String = button.title): Button = action(label) {
+            if (button == Protocol.OnboardButton.HOLD_INFO) {
+                AlertDialog.Builder(this).setTitle("Удерживать INFO?")
+                    .setMessage("Штатный БК может сбросить накопленные показания расхода. Продолжить?")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сбросить") { _, _ -> client.pressOnboard(button) }.show()
+            } else client.pressOnboard(button)
+        }.also { controlButtons.add(it) }
+        clock.addView(text("Штатные часы", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK"))
+        clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Настройка (удержание CLOCK)"))
+        clock.addView(buttonRow(command(Protocol.OnboardButton.HOURS), command(Protocol.OnboardButton.MINUTES)),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        clock.addView(buttonRow(command(Protocol.OnboardButton.FORMAT), command(Protocol.OnboardButton.ROUND_MINUTES)),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        trip.addView(text("Бортовой компьютер", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий показатель"))
+        trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Сброс · удержание INFO"))
+        trip.addView(text("Результат проверяй на штатном дисплее. Подтверждение BLE не гарантирует изменение показаний.", 12f, muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        layout.addView(text("Используй только на стоянке. Автоматических команд и записи настроек PJCAN нет.", 12f, muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        return ScrollView(this).apply { addView(layout); isFillViewport = true }
+    }
+
+    override fun onboardControls(canCheck: Boolean, canSend: Boolean, status: String) {
+        if (!::checkControlButton.isInitialized) return
+        checkControlButton.isEnabled = canCheck
+        controlButtons.forEach { it.isEnabled = canSend }
+        if (controlStatus.text.toString() != status) controlStatus.text = status
+        controlStatus.setTextColor(if (canSend) accent else muted)
+    }
+
+    override fun onboardResult(message: String) {
+        if (::controlResult.isInitialized) controlResult.text = message
+    }
+
+    private fun showPage(page: Int) {
+        board.visibility = if (page == 0) View.VISIBLE else View.GONE
+        controls.visibility = if (page == 1) View.VISIBLE else View.GONE
+        journal.visibility = if (page == 2) View.VISIBLE else View.GONE
         uiHandler.removeCallbacks(journalRefresh)
         journalRefreshPending = false
-        if (show) renderJournal()
+        if (page == 2) renderJournal()
     }
 
     private fun startRead(continuous: Boolean) {
         clearReadings()
         modeText.text = "Чтение…"
-        showJournal(false)
+        showPage(0)
         client.startTelemetry(continuous)
         if (!active) modeText.text = "Чтение не начато — см. журнал"
     }
@@ -336,7 +404,7 @@ class MainActivity : Activity(), BleClient.Listener {
                 val unit = when { reading.celsius -> "°C"; reading.fahrenheit -> "°F"; else -> "°" }
                 val t = reading.temperature?.let { "${number(it)} $unit" } ?: "—"
                 append("${if (reading.ambient) "Температура (AMB)" else "Температура"}   $t\n")
-                append("Вентилятор   ${reading.fan}/7\n")
+                append("Вентилятор   ${if (reading.fan in 0..7) "${reading.fan}/7" else "—"}\n")
                 val flow = listOf("ноги" to reading.feet, "лицо" to reading.body, "стекло" to reading.windshield)
                     .filter { it.second }.joinToString(", ") { it.first }
                 append("Поток   ${flow.ifEmpty { "—" }}\n")
@@ -376,19 +444,32 @@ class MainActivity : Activity(), BleClient.Listener {
         // Keep full diagnostics in the bounded buffer; don't lay out the invisible journal.
         if (!::journal.isInitialized || journal.visibility != View.VISIBLE || journalRefreshPending) return
         journalRefreshPending = true
-        uiHandler.postDelayed(journalRefresh, 750)
+        uiHandler.postDelayed(journalRefresh, 1000)
     }
 
     private fun renderJournal() {
-        logText.text = entries.joinToString("\n")
-        // No forced scrolling for each sample; users can inspect older lines.
+        val tail = entries.takeLast(36).joinToString("\n")
+        if (logText.text.toString() != tail) {
+            val follow = logScroll.scrollY + logScroll.height >= logText.height - dp(24)
+            logText.text = tail
+            if (follow) logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        }
     }
 
     private fun copyLog() {
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-            ClipData.newPlainText("PJCAN CC4", entries.joinToString("\n"))
-        )
-        Toast.makeText(this, "Журнал скопирован", Toast.LENGTH_SHORT).show()
+        if (copyingLog) return
+        copyingLog = true
+        val snapshot = entries.toList()
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        Thread {
+            val result = runCatching {
+                checkNotNull(clipboard).setPrimaryClip(ClipData.newPlainText("PJCAN CC4", snapshot.joinToString("\n")))
+            }
+            uiHandler.post {
+                copyingLog = false
+                if (!isDestroyed) Toast.makeText(this, if (result.isSuccess) "Журнал скопирован" else "Не удалось скопировать журнал", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     override fun onStop() {

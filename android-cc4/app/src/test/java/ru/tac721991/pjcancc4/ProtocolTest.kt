@@ -129,4 +129,54 @@ class ProtocolTest {
         assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x81.toByte(), 0, 0))))
         assertNull(Protocol.decodeChoice(choice(byteArrayOf(0x81.toByte()))))
     }
+    @Test fun onboardButtonsMatchPj82Allowlist() {
+        val expected = mapOf(
+            Protocol.OnboardButton.INFO to 19, Protocol.OnboardButton.CLOCK to 20,
+            Protocol.OnboardButton.HOURS to 21, Protocol.OnboardButton.MINUTES to 22,
+            Protocol.OnboardButton.FORMAT to 23, Protocol.OnboardButton.ROUND_MINUTES to 24,
+            Protocol.OnboardButton.HOLD_INFO to 26, Protocol.OnboardButton.HOLD_CLOCK to 27)
+        assertEquals(8, Protocol.OnboardButton.entries.size)
+        for ((button, code) in expected) {
+            assertArrayEquals(byteArrayOf(0x42, 2, 0, 0, code.toByte()), Protocol.onboardAction(button))
+        }
+        assertArrayEquals(byteArrayOf(0x40, 0, 0), Protocol.onboardConfigRequest())
+    }
+
+    @Test fun onboardConfigStrictFramingAndPackedFlags() {
+        val data = ByteArray(49).apply { this[0] = 0x40; this[1] = 46; this[3] = 3; this[4] = 1 }
+        assertEquals(Protocol.OnboardConfig(1, true, true), Protocol.decodeOnboardConfig(data))
+        data[4] = 2
+        assertEquals(2, Protocol.decodeOnboardConfig(data)!!.carModel)
+        assertNull(Protocol.decodeOnboardConfig(data.copyOf(48)))
+        data[1] = 45
+        assertNull(Protocol.decodeOnboardConfig(data))
+        assertFalse(Protocol.isOnboardAck(byteArrayOf(0x42, 1, 0, 0)))
+        assertFalse(Protocol.isOnboardAck(byteArrayOf(0x40, 0, 0)))
+        assertTrue(Protocol.isOnboardAck(byteArrayOf(0x42, 0, 0)))
+    }
+
+    @Test fun onboardControlWaitsForWriteAndMatchingResponseInEitherOrder() {
+        val ack = byteArrayOf(0x42, 0, 0)
+        val firstWrite = Protocol.OnboardExchange(Protocol.OnboardButton.INFO)
+        firstWrite.acknowledgeWrite()
+        assertFalse(firstWrite.complete)
+        assertFalse(firstWrite.receive(choice(frame(Protocol.Query.DOORS, 1))))
+        assertTrue(firstWrite.receive(ack))
+        assertTrue(firstWrite.complete)
+        assertFalse(firstWrite.receive(ack))
+        val firstReply = Protocol.OnboardExchange(Protocol.OnboardButton.CLOCK)
+        assertTrue(firstReply.receive(ack))
+        assertFalse(firstReply.complete)
+        firstReply.acknowledgeWrite()
+        assertTrue(firstReply.complete)
+        val config = Protocol.OnboardExchange(null)
+        assertFalse(config.receive(ack))
+        val data = ByteArray(49).apply { this[0] = 0x40; this[1] = 46; this[4] = 1 }
+        assertTrue(config.receive(data))
+        assertFalse(config.complete)
+        config.acknowledgeWrite()
+        assertTrue(config.complete)
+        assertEquals(1, config.config!!.carModel)
+    }
+
 }

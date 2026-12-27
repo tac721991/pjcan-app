@@ -2,7 +2,7 @@ package ru.tac721991.pjcancc4
 
 import java.util.UUID
 
-/** PJCAN diagnostic and telemetry requests only. Direct reads have zero payload; 0x10 controls read-only periodic telemetry. */
+/** PJCAN read requests, periodic read telemetry, and allowlisted onboard-display buttons. */
 object Protocol {
     val SERVICE: UUID = UUID.fromString("cc9e7b30-9834-488f-b762-aa62f5022dd4")
     val CHARACTERISTIC: UUID = UUID.fromString("cc9e7b31-9834-488f-b762-aa62f5022dd4")
@@ -22,6 +22,46 @@ object Protocol {
 
     val telemetryQueries = listOf(Query.DEVICE, Query.ENGINE, Query.FUEL, Query.MOVEMENT,
         Query.CLIMATE, Query.DOORS, Query.SENSORS, Query.TEMPERATURE)
+
+    // PJ82RU/pjcan-app branch 4.2: OnboardConfig, OnboardAction, TButtonExec.
+    // Only the Mazda 3 BK display buttons exposed by the original OnboardButtonsDialog.
+    const val ONBOARD_CONFIG_ID = 0x40
+    const val ONBOARD_ACTION_ID = 0x42
+    const val MAZDA_3_BK = 1
+    enum class OnboardButton(val code: Int, val title: String, val longPress: Boolean = false) {
+        INFO(19, "INFO"), CLOCK(20, "CLOCK"), HOURS(21, "Часы +"),
+        MINUTES(22, "Минуты +"), FORMAT(23, "12/24 ч"), ROUND_MINUTES(24, "Минуты → 00"),
+        HOLD_INFO(26, "Удержание INFO", true), HOLD_CLOCK(27, "Удержание CLOCK", true)
+    }
+    data class OnboardConfig(val carModel: Int, val lcdEnabled: Boolean, val clock24: Boolean)
+    fun onboardConfigRequest(): ByteArray = byteArrayOf(ONBOARD_CONFIG_ID.toByte(), 0, 0)
+    fun onboardAction(button: OnboardButton): ByteArray =
+        byteArrayOf(ONBOARD_ACTION_ID.toByte(), 2, 0, 0, button.code.toByte())
+    fun decodeOnboardConfig(data: ByteArray): OnboardConfig? {
+        if (data.size != 49 || data.u8(0) != ONBOARD_CONFIG_ID || data.u16(1) != 46) return null
+        return OnboardConfig(data.u8(4), data.bit(3, 0), data.bit(3, 1))
+    }
+    fun isOnboardAck(data: ByteArray): Boolean = data.contentEquals(byteArrayOf(ONBOARD_ACTION_ID.toByte(), 0, 0))
+
+    /** Independent of unsolicited ChoiceValue frames. Both GATT and matching protocol reply are required. */
+    class OnboardExchange(val button: OnboardButton?) {
+        val data: ByteArray get() = button?.let(::onboardAction) ?: onboardConfigRequest()
+        var writeConfirmed = false
+            private set
+        var responseReceived = false
+            private set
+        var config: OnboardConfig? = null
+            private set
+        val complete: Boolean get() = writeConfirmed && responseReceived
+        fun acknowledgeWrite() { writeConfirmed = true }
+        fun receive(data: ByteArray): Boolean {
+            if (responseReceived) return false
+            if (button == null) config = decodeOnboardConfig(data) ?: return false
+            else if (!isOnboardAck(data)) return false
+            responseReceived = true
+            return true
+        }
+    }
 
     fun request(query: Query): ByteArray = byteArrayOf(query.id.toByte(), 0, 0)
     fun versionRequest(): ByteArray = request(Query.VERSION)
