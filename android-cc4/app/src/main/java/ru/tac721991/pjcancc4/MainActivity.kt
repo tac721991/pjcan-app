@@ -45,6 +45,7 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var controlResult: TextView
     private lateinit var checkControlButton: Button
     private val controlButtons = mutableListOf<Button>()
+    private val holdControlButtons = mutableListOf<Button>()
     private var copyingLog = false
     private val devices = LinkedHashMap<String, Button>()
     private val entries = ArrayDeque<String>()
@@ -109,7 +110,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("PJCAN CC4", 23f).apply { setTypeface(typeface, Typeface.BOLD) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text("PJCAN • v0.3.2", 13f, muted))
+        head.addView(text("PJCAN • v0.3.3", 13f, muted))
         root.addView(head)
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -183,8 +184,8 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(7) })
         setContentView(root)
         state(BleClient.State.IDLE)
-        onboardControls(false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.3.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
+        log("PJCAN CC4 0.3.3, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -232,29 +233,31 @@ class MainActivity : Activity(), BleClient.Listener {
                     .setNegativeButton("Отмена", null)
                     .setPositiveButton("Сбросить") { _, _ -> client.pressOnboard(button) }.show()
             } else client.pressOnboard(button)
-        }.also { controlButtons.add(it) }
+        }.also { if (button.longPress) holdControlButtons.add(it) else controlButtons.add(it) }
         clock.addView(text("Штатные часы", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
         clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK"))
         clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Настройка (удержание CLOCK)"))
         clock.addView(buttonRow(command(Protocol.OnboardButton.HOURS), command(Protocol.OnboardButton.MINUTES)),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-        clock.addView(buttonRow(command(Protocol.OnboardButton.FORMAT), command(Protocol.OnboardButton.ROUND_MINUTES)),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        clock.addAction(command(Protocol.OnboardButton.FORMAT))
+        clock.addAction(command(Protocol.OnboardButton.ROUND_MINUTES, "Округлить до :00"))
+        clock.addView(text("После удержания CLOCK дождись мигания часов. Округление до :00 — отдельная команда; если настройка завершилась, снова удерживай CLOCK.", 12f, muted))
         trip.addView(text("Бортовой компьютер", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
-        trip.addAction(command(Protocol.OnboardButton.TOGGLE_INFO_CLOCK, "Часы ↔ БК"))
+        trip.addAction(action("Вход в БК · 3× INFO") { client.enterInfoMode() }.also { controlButtons.add(it) })
         trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий показатель"))
         trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Сброс · удержание INFO"))
-        trip.addView(text("Результат проверяй на штатном дисплее. Подтверждение BLE не гарантирует изменение показаний.", 12f, muted),
+        trip.addView(text("Из режима часов — «Вход в БК», затем INFO. На часы — CLOCK. Проверяй результат на штатном дисплее.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        layout.addView(text("Используй только на стоянке. Автоматических команд и записи настроек PJCAN нет.", 12f, muted),
+        layout.addView(text("Используй только на стоянке. Серия INFO запускается только вручную. Записи настроек PJCAN нет.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         return ScrollView(this).apply { addView(layout); isFillViewport = true }
     }
 
-    override fun onboardControls(canCheck: Boolean, canSend: Boolean, status: String) {
+    override fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String) {
         if (!::checkControlButton.isInitialized) return
         checkControlButton.isEnabled = canCheck
         controlButtons.forEach { it.isEnabled = canSend }
+        holdControlButtons.forEach { it.isEnabled = canHold }
         if (controlStatus.text.toString() != status) controlStatus.text = status
         controlStatus.setTextColor(if (canSend) accent else muted)
     }
