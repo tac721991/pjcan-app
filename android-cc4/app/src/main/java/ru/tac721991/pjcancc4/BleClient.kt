@@ -17,6 +17,7 @@ import android.os.SystemClock
 @Suppress("DEPRECATION")
 class BleClient(private val context: Context, private val listener: Listener) {
     interface Listener {
+        fun diagnosticFrame(direction:String, bytes:ByteArray, at:Long) {}
         fun log(message: String)
         fun state(state: State)
         fun found(device: BluetoothDevice, name: String, rssi: Int)
@@ -409,6 +410,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 gatt.writeCharacteristic(ch)
             }
             check(started) { "Запись БК не запущена" }
+            listener.diagnosticFrame("tx",exchange.data,onboardSentAt)
             armOnboardTimer(5000, "Таймаут подтверждения GATT БК")
         } catch (e: Exception) {
             listener.onboardResult("Ошибка отправки БК: $e. Не повторяем автоматически.")
@@ -814,6 +816,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             gatt.writeCharacteristic(ch)
         }
         check(started) { "Запись ChoiceValue не запущена" }
+        listener.diagnosticFrame("tx",data,SystemClock.elapsedRealtime())
     }
 
     private fun enterStream() {
@@ -921,6 +924,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 gatt.writeCharacteristic(ch)
             }
             check(started) { "Запись не запущена" }
+            listener.diagnosticFrame("tx",data,sentAt)
             timeout(10_000) { fail("Таймаут подтверждения записи: ${query.title}") }
         } catch (e: Exception) { fail("Ошибка запроса: $e") }
     }
@@ -929,6 +933,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         val arrivedAt = SystemClock.elapsedRealtime()
         onGatt(gatt) {
         if (uuid == Protocol.CHARACTERISTIC && data.isNotEmpty()) {
+            listener.diagnosticFrame("rx",data,arrivedAt)
             val id = data[0].toInt() and 0xff
             if(state==State.CAN_SCAN){lightReceived(data,arrivedAt);return@onGatt}
             if(configReceived(data))return@onGatt

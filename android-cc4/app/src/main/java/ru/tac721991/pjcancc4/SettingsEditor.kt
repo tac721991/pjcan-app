@@ -256,6 +256,7 @@ internal class SettingsEditor(
         local.show();style(local)
         local.window?.setLayout((activity.window.decorView.width*.92f).toInt(),-2)
     }
+    fun diagnosticView():View?=(nativeInputDialog ?: fallbackDialog ?: dialog)?.window?.decorView
     fun dismiss(){dialog?.dismiss()}
     fun availability(value:ControlAvailability){
         access=value;refreshButtons();scheduleRead()

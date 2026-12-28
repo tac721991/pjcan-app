@@ -5,6 +5,9 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
+import android.content.Intent
+import org.json.JSONObject
+import org.json.JSONArray
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -30,6 +33,45 @@ import java.util.Locale
 @SuppressLint("MissingPermission")
 class MainActivity : Activity(), BleClient.Listener {
     private lateinit var client: BleClient
+    private lateinit var diagnostics:DeveloperDiagnostics
+    private lateinit var appRoot:View
+    private var diagnosticIndicator:TextView?=null
+    private var lastMovementSeen=0L
+    private var diagVolume:Int?=null
+    private var diagMuted:Boolean?=null
+    private var diagVolumeAt=0L
+    private fun diagnosticParked()=reconnect.foreground && currentState==BleClient.State.STREAMING &&
+        visual.live && lastMovementSeen>0 && SystemClock.elapsedRealtime()-lastMovementSeen in 0..1800 &&
+        visual.movement?.speed==0.0
+    private fun diagnosticState():JSONObject{
+        val fresh=currentState==BleClient.State.STREAMING && visual.live && lastMovementSeen>0 &&
+            SystemClock.elapsedRealtime()-lastMovementSeen in 0..1800
+        val volumeFresh=diagVolumeAt>0 && SystemClock.elapsedRealtime()-diagVolumeAt in 0..5000
+        fun JSONObject.field(key:String,value:Any?)=put(key,value ?: JSONObject.NULL)
+        val metrics=JSONObject().field("speed",visual.movement?.speed?.takeIf{fresh})
+            .field("rpm",visual.engine?.rpm?.takeIf{fresh})
+            .field("voltage",visual.device?.voltage?.takeIf{fresh})
+            .field("coolant",visual.engine?.coolant?.takeIf{fresh && visual.engine?.running==true})
+            .field("setpoint",visual.setpointCelsius?.takeIf{fresh})
+            .field("fan",visual.climate?.fan?.takeIf{fresh})
+            .field("volume",diagVolume?.takeIf{volumeFresh && fresh})
+            .field("androidVolume",runCatching{getSystemService(android.media.AudioManager::class.java)?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)}.getOrNull())
+        val data=JSONObject()
+        if(fresh)fullReadings.forEach{(q,v)->data.put(q.title,v)}
+        data.put("Свет CC4",cc4LightState())
+        if(volumeFresh && fresh)data.put("PJCAN E1 (последнее чтение)","Громкость: $diagVolume; mute: $diagMuted")
+        return JSONObject().put("live",fresh).put("state",currentState.name)
+            .put("page",pageButtons[selectedPage]?.contentDescription?.toString() ?: "")
+            .put("version",versionText.text.toString())
+            .put("device","Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
+            .put("window","${appRoot.width}×${appRoot.height}px · density=${resources.displayMetrics.density} · fontScale=${resources.configuration.fontScale}")
+            .put("ignition",if(fresh)visual.ignition.name else "UNKNOWN")
+            .put("metrics",metrics).put("readings",data)
+            .put("logs",JSONArray(entries.takeLast(60).map{DeveloperDiagnostics.redact(it)}))
+    }
+    override fun diagnosticFrame(direction:String,bytes:ByteArray,at:Long){
+        if(::diagnostics.isInitialized)diagnostics.frame(direction,bytes,at)
+    }
     private lateinit var status: TextView
     private lateinit var versionText: TextView
     private lateinit var scanButton: Button
@@ -225,6 +267,17 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         client = BleClient(this, this)
+        diagnostics=DeveloperDiagnostics(this,::diagnosticState,
+            {settingsEditor?.diagnosticView() ?: lightDialog?.window?.decorView ?: detailDialog?.window?.decorView
+                ?: scanDialog?.window?.decorView ?: appRoot},
+            {cmd->
+                if(settingsEditor!=null || lightDialog!=null || detailDialog?.isShowing==true || scanDialog?.isShowing==true)false
+                else{
+                    val page=mapOf("auto" to 6,"climate" to 5,"data" to 1,"journal" to 4)[cmd]
+                    if(page==null)false else{showPage(page);true}
+                }
+            },::diagnosticParked,
+            {enabled->diagnosticIndicator?.visibility=if(enabled)View.VISIBLE else View.GONE})
         savedAddress = prefs.getString("address", null)?.takeIf { android.bluetooth.BluetoothAdapter.checkBluetoothAddress(it) }
         savedName = prefs.getString("name", null)
         savedVerified = prefs.getBoolean("verified", savedAddress != null)
@@ -248,6 +301,12 @@ class MainActivity : Activity(), BleClient.Listener {
             }
         }
         rail.addView(status,LinearLayout.LayoutParams(-1,dp(18)))
+        diagnosticIndicator=text("DEV",10f,accent).apply{
+            gravity=Gravity.CENTER;visibility=View.GONE
+            contentDescription="Диагностический режим активен"
+            setOnClickListener{diagnostics.show()}
+        }
+        rail.addView(diagnosticIndicator,LinearLayout.LayoutParams(-1,dp(20)))
         val labels=listOf(6 to "Авто",5 to "Климат",1 to "Данные",2 to "БК / часы",3 to "Связь",4 to "Журнал",7 to "Настройки")
         labels.forEach{(index,label)->
             val button=ImageButton(this).apply{
@@ -266,7 +325,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.7.3",12f,muted),10,12,2)
+        versionText = fit(text("v0.7.4",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
@@ -318,6 +377,7 @@ class MainActivity : Activity(), BleClient.Listener {
         journal.visibility = View.GONE
         content.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(content, LinearLayout.LayoutParams(0, -1, 1f))
+        appRoot=root
         setContentView(root)
         root.post {
             log("Размер окна: ${root.width}×${root.height}px; область вкладок: ${body.width}×${body.height}px; density=${resources.displayMetrics.density}; fontScale=${resources.configuration.fontScale}")
@@ -325,7 +385,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(6)
         onboardControls(controlAccess)
-        log("PJCAN CC4 0.7.3, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.7.4, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -432,6 +492,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val record="$label: RPM=${visual.engine?.rpm ?: "?"}, ДВС=${visual.engine?.running ?: "?"}, AMP_ILLUM=${if(d.ampOutput)1 else 0}, HIGH_BEAM=${if(sensors.highBeam)1 else 0}, " +
             "ACC=${if(sensors.acc)1 else 0}, Ручник=${if(sensors.handbrake)1 else 0}, ${cc4LightState()}"
         addLightEntry(record)
+        diagnostics.event("mark",DiagnosticTrace.quote(record))
         log("${if(ignitionDiagnostic)"IGN" else "LIGHT"} $record")
         lightMessage="Зафиксировано: $record"
         lightStatusView?.text=lightMessage
@@ -499,6 +560,7 @@ class MainActivity : Activity(), BleClient.Listener {
             if(lightBusy && lightContinuous && trace!=null &&
                 trace.mark(label,SystemClock.elapsedRealtime())){
                 addLightEntry("MARK $label • ${cc4LightState()}")
+                diagnostics.event("mark",DiagnosticTrace.quote("$label • ${cc4LightState()}"))
                 lightStatusView?.text="Отмечено: $label"
                 updateLightDialog()
             }
@@ -545,6 +607,9 @@ class MainActivity : Activity(), BleClient.Listener {
         updateLightDialog()
     }
     override fun lightScanFrames(label:String,frames:List<Protocol.CanFrame>,arrivedAt:Long){
+        diagnostics.event("can",JSONObject().put("label",label).put("frames",JSONArray(frames.map{
+            JSONObject().put("id",it.id.toString(16)).put("data",Protocol.hex(it.data)).put("timestamp",it.timestamp.toString())
+        })).toString(),arrivedAt)
         if(lightContinuous){
             lightTrace?.receive(frames,arrivedAt)
             updateLightDialog()
@@ -689,6 +754,7 @@ class MainActivity : Activity(), BleClient.Listener {
 
     private fun clearReadings() {
         visual.clear()
+        lastMovementSeen=0L;diagVolume=null;diagMuted=null;diagVolumeAt=0L
         refreshVisuals()
         fullReadings.clear()
         detailDialog?.setMessage("Нет данных")
@@ -763,6 +829,7 @@ class MainActivity : Activity(), BleClient.Listener {
                 LinearLayout.LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(5)})
         }
         addView(row,LinearLayout.LayoutParams(-1,0,1f))
+        addAction(action("Диагностика / LAN"){diagnostics.show()})
         addView(fit(text("Параметры вывода телеметрии на LCD — в карточках «Данные».",12f,muted),10,12,2),
             LinearLayout.LayoutParams(-1,dp(24)).apply{topMargin=dp(5)})
     }
@@ -779,6 +846,7 @@ class MainActivity : Activity(), BleClient.Listener {
         if(item==AdapterSettings.Item.VOLUME_STATUS){
             if(payload!=null){
                 val sound=AdapterSettings.sound(payload)
+                diagVolume=sound?.level;diagMuted=sound?.muted;diagVolumeAt=SystemClock.elapsedRealtime()
                 val audio=getSystemService(android.media.AudioManager::class.java)
                 val androidLevel=runCatching{audio?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)}.getOrNull()
                 val line="E1=${Protocol.hex(payload)} volume=${sound?.level} mute=${sound?.muted} Android STREAM_MUSIC=$androidLevel"
@@ -948,7 +1016,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.7.3"
+            versionText.text = "v0.7.4"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -996,7 +1064,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.7.3"
+            versionText.text = "PJCAN $reading  ·  v0.7.4"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -1007,6 +1075,7 @@ class MainActivity : Activity(), BleClient.Listener {
                 stableRecorded = true
             }
         }
+        if(query==Protocol.Query.MOVEMENT)lastMovementSeen=SystemClock.elapsedRealtime()
         visual.reading(query, reading)
         refreshVisuals()
         if(lightDialog!=null)updateLightDialog()
@@ -1068,6 +1137,7 @@ class MainActivity : Activity(), BleClient.Listener {
         if (query == Protocol.Query.VERSION) {
             versionText.text = "Версия PJCAN — $reason"; versionText.setTextColor(amber)
         }
+        if(query==Protocol.Query.MOVEMENT)lastMovementSeen=0L
         visual.unavailable(query)
         refreshVisuals()
         if(lightDialog!=null)updateLightDialog()
@@ -1079,6 +1149,7 @@ class MainActivity : Activity(), BleClient.Listener {
     }
 
     override fun log(message: String) {
+        if(::diagnostics.isInitialized)diagnostics.log(message)
         entries.addLast("${clock.format(Date())}  $message")
         while (entries.size > 700) entries.removeFirst()
         // Keep full diagnostics in the bounded buffer; don't lay out the invisible journal.
@@ -1123,7 +1194,14 @@ class MainActivity : Activity(), BleClient.Listener {
         updateConnectionInfo()
     }
 
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==DeveloperDiagnostics.EXPORT_REQUEST && resultCode==Activity.RESULT_OK)
+            data?.data?.let{diagnostics.exportTo(it)}
+    }
+
     override fun onStop() {
+        if(::diagnostics.isInitialized)diagnostics.background()
         reconnect.foreground = false
         cancelRetry()
         scanDialog?.dismiss()
@@ -1136,6 +1214,7 @@ class MainActivity : Activity(), BleClient.Listener {
     }
 
     override fun onDestroy() {
+        if(::diagnostics.isInitialized)diagnostics.background()
         reconnect.foreground = false
         cancelRetry()
         uiHandler.removeCallbacks(initialRead)
