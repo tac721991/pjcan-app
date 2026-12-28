@@ -122,6 +122,8 @@ class MainActivity : Activity(), BleClient.Listener {
     private var lightTraceStart=0L
     private val lightEntries=ArrayDeque<String>()
     private var lightMessage="Выберите реальное положение переключателя света."
+    private var ignitionDiagnostic=false
+    private var lastVolumeDiagnostic:String?=null
     private val lightModes=listOf("Выкл.","Габариты","Ближний","Дальний")
     private var currentState = BleClient.State.IDLE
     private var active = false
@@ -264,7 +266,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.7.2",12f,muted),10,12,2)
+        versionText = fit(text("v0.7.3",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
@@ -323,7 +325,7 @@ class MainActivity : Activity(), BleClient.Listener {
         state(BleClient.State.IDLE)
         showPage(6)
         onboardControls(controlAccess)
-        log("PJCAN CC4 0.7.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        log("PJCAN CC4 0.7.3, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -406,7 +408,7 @@ class MainActivity : Activity(), BleClient.Listener {
             if (active) client.stopTelemetry() else startRead(true, true)
         }
         for (button in listOf(queryButton, snapshotButton, liveButton)) right.addAction(button)
-        right.addAction(action("Проверка света"){showLightDiagnostics()})
+        right.addView(buttonRow(action("Проверка света"){showLightDiagnostics()},action("Ключ ACC / ON"){showLightDiagnostics(true)}))
         right.addView(modeText,LinearLayout.LayoutParams(-1,dp(49)).apply { topMargin=dp(6) })
         
         listOf(left, middle, right).forEachIndexed { index, view ->
@@ -423,14 +425,14 @@ class MainActivity : Activity(), BleClient.Listener {
     private fun lightSnapshot(label:String):Boolean{
         val d=visual.device;val sensors=visual.sensors
         if(currentState!=BleClient.State.STREAMING || !visual.live || d==null || sensors==null ||
-            visual.movement?.speed!=0.0 || !sensors.acc || !sensors.handbrake){
-            lightStatusView?.text="Сначала запустите онлайн-поток на стоянке с ACC и ручником."
+            visual.movement?.speed!=0.0 || (!ignitionDiagnostic && (!sensors.acc || !sensors.handbrake))){
+            lightStatusView?.text=if(ignitionDiagnostic)"Нужен онлайн-поток и свежая скорость 0." else "Сначала запустите онлайн-поток на стоянке с ACC и ручником."
             return false
         }
-        val record="$label: AMP_ILLUM=${if(d.ampOutput)1 else 0}, HIGH_BEAM=${if(sensors.highBeam)1 else 0}, " +
+        val record="$label: RPM=${visual.engine?.rpm ?: "?"}, ДВС=${visual.engine?.running ?: "?"}, AMP_ILLUM=${if(d.ampOutput)1 else 0}, HIGH_BEAM=${if(sensors.highBeam)1 else 0}, " +
             "ACC=${if(sensors.acc)1 else 0}, Ручник=${if(sensors.handbrake)1 else 0}, ${cc4LightState()}"
         addLightEntry(record)
-        log("LIGHT $record")
+        log("${if(ignitionDiagnostic)"IGN" else "LIGHT"} $record")
         lightMessage="Зафиксировано: $record"
         lightStatusView?.text=lightMessage
         return true
@@ -446,7 +448,9 @@ class MainActivity : Activity(), BleClient.Listener {
         val shown=if(lightBusy && lightContinuous && lightTrace!=null){
             val left=(120-(SystemClock.elapsedRealtime()-lightTraceStart)/1000).coerceAtLeast(0L)
             "Запись: ${lightTrace?.currentLabel} • ${left} с • ${lightTrace?.frameCount} кадров"
-        }else if(online && d!=null && sensors!=null)
+        }else if(online && ignitionDiagnostic && sensors!=null)
+            "ACC: ${if(sensors.acc)1 else 0} • Ручник (бит): ${if(sensors.handbrake)1 else 0} • RPM: ${visual.engine?.rpm ?: "?"}"
+        else if(online && d!=null && sensors!=null)
             "AMP_ILLUM: ${if(d.ampOutput)1 else 0}  •  Дальний: ${if(sensors.highBeam)1 else 0}"
         else "Текущие сигналы: —"
         if(lightLiveView?.text?.toString()!=shown)lightLiveView?.text=shown
@@ -457,20 +461,24 @@ class MainActivity : Activity(), BleClient.Listener {
         if(lightCaptureButton?.text?.toString()!=captureText)lightCaptureButton?.text=captureText
         lightMarkButtons.forEach{it.isEnabled=lightBusy && lightContinuous && lightTrace!=null}
     }
-    private fun showLightDiagnostics(){
+    private fun showLightDiagnostics(ignition:Boolean=false){
         if(lightDialog!=null)return
+        if(ignitionDiagnostic!=ignition){lightEntries.clear();lightTraceReport="";lightMessage="Нет записей"}
+        ignitionDiagnostic=ignition
+        val modes=if(ignition)listOf("Ключ ACC","Ключ ON","ДВС запущен") else lightModes
         val body=column().apply{setPadding(dp(18),dp(8),dp(18),dp(8))}
-        body.addView(text("Только на стоянке с ACC и ручником. Включите нужный свет вручную, сразу нажмите его отметку. Держите каждое положение 10–15 с; сначала повторите два режима, затем переходите к другим. Телеметрия на время записи приостановлена.",12f,muted))
+        body.addView(text(if(ignition)"Только на стоянке. Подними ручник физически. Сними показания в ACC и ON. Для записи CAN начни в ON с ручником, затем отметь каждое положение ключа (10–15 с). Не отпускай ручник во время записи." else "Только на стоянке с ACC и ручником. Включите нужный свет вручную, сразу нажмите его отметку. Держите каждое положение 10–15 с; сначала повторите два режима, затем переходите к другим. Телеметрия на время записи приостановлена.",12f,muted))
         val selected=Spinner(this).apply{
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,lightModes)
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,modes)
         }
         body.addView(selected,LinearLayout.LayoutParams(-1,dp(43)))
         lightLiveView=text("Текущие сигналы: —",15f,accent)
         body.addView(lightLiveView,LinearLayout.LayoutParams(-1,dp(28)))
-        lightSampleButton=action("Снимок сигналов"){lightSnapshot(lightModes[selected.selectedItemPosition])}
+        lightSampleButton=action("Снимок сигналов"){lightSnapshot(modes[selected.selectedItemPosition])}
         fun startCapture(continuous:Boolean){
-            val label=lightModes[selected.selectedItemPosition]
+            val label=modes[selected.selectedItemPosition]
             if(!lightSnapshot(label))return
+            if(visual.liveSensors?.handbrake!=true || visual.liveSensors?.acc!=true){lightStatusView?.text="Запуск CAN: нужен ON с подтверждённым ручником.";return}
             lightContinuous=continuous
             if(continuous){
                 lightTrace=null;lightTraceReport=""
@@ -495,8 +503,8 @@ class MainActivity : Activity(), BleClient.Listener {
                 updateLightDialog()
             }
         }.also{lightMarkButtons.add(it)}
-        body.addView(buttonRow(*lightModes.map{markButton(it)}.toTypedArray()))
-        body.addView(buttonRow(markButton("Тормоз отпущен"),markButton("Тормоз нажат")))
+        body.addView(buttonRow(*modes.map{markButton(it)}.toTypedArray()))
+        if(!ignition)body.addView(buttonRow(markButton("Тормоз отпущен"),markButton("Тормоз нажат")))
         lightStatusView=fit(text(lightMessage,13f,AutomotiveColors.bright),11,13,3)
         body.addView(lightStatusView,LinearLayout.LayoutParams(-1,dp(54)).apply{topMargin=dp(6)})
         val copy=action("Копировать результаты"){
@@ -510,7 +518,7 @@ class MainActivity : Activity(), BleClient.Listener {
         val reset=action("Очистить"){if(!lightBusy){lightEntries.clear();lightTraceReport="";lightTrace=null;lightMessage="Записи очищены";lightStatusView?.text=lightMessage}}
         body.addView(buttonRow(copy,reset))
         val scroll=ScrollView(this).apply{addView(body)}
-        val dialog=AlertDialog.Builder(this).setTitle("Проверка света").setView(scroll).setNegativeButton("Закрыть",null).create()
+        val dialog=AlertDialog.Builder(this).setTitle(if(ignition)"Проверка зажигания" else "Проверка света").setView(scroll).setNegativeButton("Закрыть",null).create()
         lightDialog=dialog
         dialog.setOnDismissListener{
             client.stopLightCapture()
@@ -525,14 +533,14 @@ class MainActivity : Activity(), BleClient.Listener {
             lightTrace=null
         }
         if(!active)lightContinuous=false
-        addLightEntry(message);log("LIGHT $message")
+        addLightEntry(message);log("${if(ignitionDiagnostic)"IGN" else "LIGHT"} $message")
         lightStatusView?.text=message
         updateLightDialog()
     }
     override fun lightScanStarted(label:String,startedAt:Long){
         if(lightContinuous){
             lightTraceStart=startedAt;lightTrace=CanTrace(startedAt,label)
-            lightStatusView?.text="Запись началась. Переключайте свет и отмечайте положения."
+            lightStatusView?.text=if(ignitionDiagnostic)"Запись началась. Переключайте ключ и отмечайте положения." else "Запись началась. Переключайте свет и отмечайте положения."
         }
         updateLightDialog()
     }
@@ -763,16 +771,25 @@ class MainActivity : Activity(), BleClient.Listener {
         if(settingsEditor!=null || items.isEmpty())return
         val editor=SettingsEditor(this,title,items,client::readSetting,client::writeSetting,::styleDialog){settingsEditor=null}
         settingsEditor=editor
-        editor.availability(controlAccess.read,controlAccess.write,controlAccess.settingsStatus)
+        lastVolumeDiagnostic=null
+        editor.availability(controlAccess)
         editor.show()
     }
     override fun settingResult(item:AdapterSettings.Item,payload:ByteArray?,message:String){
-        log("CFG ${item.name}: $message")
+        if(item==AdapterSettings.Item.VOLUME_STATUS){
+            if(payload!=null){
+                val sound=AdapterSettings.sound(payload)
+                val audio=getSystemService(android.media.AudioManager::class.java)
+                val androidLevel=runCatching{audio?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)}.getOrNull()
+                val line="E1=${Protocol.hex(payload)} volume=${sound?.level} mute=${sound?.muted} Android STREAM_MUSIC=$androidLevel"
+                if(line!=lastVolumeDiagnostic){log("SOUND $line");lastVolumeDiagnostic=line}
+            }else if(!message.endsWith("…"))log("SOUND $message")
+        }else log("CFG ${item.name}: $message")
         settingsEditor?.result(item,payload,message)
     }
     override fun onboardControls(access:ControlAvailability){
         controlAccess=access
-        settingsEditor?.availability(access.read,access.write,access.settingsStatus)
+        settingsEditor?.availability(access)
         if(!::controlStatus.isInitialized)return
         controlButtons.forEach{(command,button)->button.isEnabled=access.permits(command)}
         if(controlStatus.text.toString()!=access.status)controlStatus.text=access.status
@@ -931,7 +948,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.7.2"
+            versionText.text = "v0.7.3"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -979,7 +996,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.7.2"
+            versionText.text = "PJCAN $reading  ·  v0.7.3"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }
@@ -1024,7 +1041,7 @@ class MainActivity : Activity(), BleClient.Listener {
                 "Задняя левая" to reading.rearLeft, "Задняя правая" to reading.rearRight,
                 "Багажник" to reading.trunk
             ).joinToString("\n") { (name, opened) -> "$name   ${if (opened) "ОТКРЫТО" else "закрыто"}" }
-            is Protocol.Reading.Sensors -> "ACC   ${flag(reading.acc)}\nРучник   ${flag(reading.handbrake)}\nРеверс   ${flag(reading.reverse)}\nРемни (сигнал)   ${flag(reading.driverBelt)} / ${flag(reading.passengerBelt)}\nПовороты   ${flag(reading.left)} / ${flag(reading.right)}\nДальний свет   ${flag(reading.highBeam)}"
+            is Protocol.Reading.Sensors -> "ACC   ${flag(reading.acc)}\nРучник (бит)   ${flag(reading.handbrake)}\nРеверс   ${flag(reading.reverse)}\nРемни (сигнал)   ${flag(reading.driverBelt)} / ${flag(reading.passengerBelt)}\nПовороты   ${flag(reading.left)} / ${flag(reading.right)}\nДальний свет   ${flag(reading.highBeam)}"
             is Protocol.Reading.Temperature -> "Салон (датчик)   ${reading.inside?.let { "${number(it)} °C" } ?: "нет данных"}\nУлица   ${reading.outside?.let { "${number(it)} °C" } ?: "—"}"
             is Protocol.Reading.Version -> ""
         }
@@ -1037,7 +1054,7 @@ class MainActivity : Activity(), BleClient.Listener {
             is Protocol.Reading.Engine -> "${reading.rpm} об/мин · ${if (reading.running) "Вкл." else "Выкл."}\nОЖ ${if (reading.running) "${reading.coolant} °C" else "—"}\nНагрузка ${number(reading.load)} %"
             is Protocol.Reading.Climate -> display.lines().take(3).joinToString("\n")
             is Protocol.Reading.Doors -> display.lines().filter { it.endsWith("ОТКРЫТО") }.let { if (it.isEmpty()) "Все закрыты" else it.joinToString("\n") { line -> line.removeSuffix("   ОТКРЫТО") } }
-            is Protocol.Reading.Sensors -> "ACC ${flag(reading.acc)} · R ${flag(reading.reverse)}\nРучник ${flag(reading.handbrake)}\nДальний ${flag(reading.highBeam)}"
+            is Protocol.Reading.Sensors -> "ACC ${flag(reading.acc)} · R ${flag(reading.reverse)}\nРучник (бит) ${flag(reading.handbrake)}\nДальний ${flag(reading.highBeam)}"
             else -> display
         }
         if (value.text.toString() != summary) value.text = summary

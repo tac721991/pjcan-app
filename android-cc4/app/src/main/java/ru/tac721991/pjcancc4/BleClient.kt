@@ -230,7 +230,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             listener.onboardResult("Команда не отправлена: "+when(button){
                 Protocol.OnboardButton.HOLD_INFO->"вход в БК при остановке; дождись завершения обмена."
                 Protocol.OnboardButton.INFO,Protocol.OnboardButton.CLOCK->ui.status
-                else->"для настройки нужна стоянка с ручником."
+                else->"для настройки часов нужна остановка и ACC / ON."
             })
             return
         }
@@ -239,8 +239,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
     /** Read settings while connected; actual writes still require a confirmed model
      * and stationary vehicle. Recheck before entering WRITE. */
-    private fun writeEligible()=streamEligible() && parkingBrake() &&
-        onboardExchange==null && onboard?.carModel==Protocol.MAZDA_3_BK
+    private fun writeEligible(item:AdapterSettings.Item)=item.editable && streamEligible() &&
+        (item.displayOnly || parkingBrake()) && onboardExchange==null && onboard?.carModel==Protocol.MAZDA_3_BK
     fun readSetting(item:AdapterSettings.Item){
         if(!access().read || mtuSize<item.readSize+6){
             listener.settingResult(item,null,if(mtuSize<item.readSize+6)
@@ -254,8 +254,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
     fun writeSetting(item:AdapterSettings.Item,base:ByteArray,target:ByteArray){
         val snapshot=configSnapshots[item]
-        if(!access().write){
-            listener.settingResult(item,null,"Запись недоступна: "+access().settingsStatus);return
+        if(!access().permitsSetting(item)){
+            listener.settingResult(item,null,"Запись недоступна: "+access().reasonFor(item));return
         }
         if(snapshot==null || !snapshot.contentEquals(base) || mtuSize<maxOf(item.size,item.readSize)+6 ||
             AdapterSettings.write(item,base,target)==null){
@@ -288,6 +288,11 @@ class BleClient(private val context: Context, private val listener: Listener) {
             configTimer=Runnable {
                 if(configTxn===txn){
                     configTimer=null
+                    if(txn.item==AdapterSettings.Item.VOLUME_STATUS && stage==ConfigStage.READ && txn.ack){
+                        log("CFG E1: адаптер не вернул уровень громкости")
+                        finishConfig(null,"PJCAN не ответил на E1; телеметрия продолжится.")
+                        return@Runnable
+                    }
                     listener.settingResult(txn.item,null,
                         if(stage==ConfigStage.WRITE || stage==ConfigStage.VERIFY)
                             "Нет подтверждения записи. Не повторяем. Переподключись и считай заново."
@@ -336,7 +341,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             ConfigStage.PREFLIGHT->{
                 if(!AdapterSettings.sameBase(txn.item,txn.base!!,payload)){
                     finishConfig(payload,"Настройка уже изменилась. Проверь новые значения; ничего не записано.")
-                }else if(!writeEligible()){
+                }else if(!writeEligible(txn.item)){
                     finishConfig(null,"Условия записи больше не выполняются. Ничего не записано.")
                 }else configStage(txn,ConfigStage.WRITE)
             }

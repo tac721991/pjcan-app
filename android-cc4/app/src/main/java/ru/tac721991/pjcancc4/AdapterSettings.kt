@@ -7,7 +7,7 @@ package ru.tac721991.pjcancc4
  * Only tested firmware 4.1.8.1 is enabled by BleClient. All writes preserve reserved bits.
  */
 object AdapterSettings {
-    enum class Kind { LCD, DATE, VIEW, DOORS, HEAD, DEVICE, FUEL, ENGINE }
+    enum class Kind { LCD, DATE, VIEW, DOORS, HEAD, DEVICE, FUEL, ENGINE, VOLUME_STATUS }
     enum class Item(val title:String, val id:Int, val size:Int, val kind:Kind,
                     val readId:Int=id, val readSize:Int=size, val offset:Int=0) {
         LCD("LCD · логотип и приветствие",0x40,46,Kind.LCD),
@@ -37,19 +37,21 @@ object AdapterSettings {
         SENSOR_BELT("LCD · ремни",0xc6,4,Kind.VIEW,0xc3,16,8),
         SENSOR_TURN("LCD · поворотники",0xc7,4,Kind.VIEW,0xc3,16,12),
         VOLUME("LCD · громкость",0xe3,4,Kind.VIEW),
+        VOLUME_STATUS("Громкость ГУ · диагностика",0xe1,2,Kind.VOLUME_STATUS),
         DOORS("Двери · соответствие сторон",0x80,1,Kind.DOORS),
         HEAD("Магнитола · параметры передачи",0x50,2,Kind.HEAD),
         DEVICE("Адаптер · выходы (чтение)",0x08,2,Kind.DEVICE),
         FUEL("Расход · коэффициент (чтение)",0xa0,2,Kind.FUEL),
         ENGINE("Двигатель · счётчики (чтение)",0x90,17,Kind.ENGINE);
-        val editable get()=kind !in setOf(Kind.DEVICE,Kind.FUEL,Kind.ENGINE)
+        val editable get()=kind !in setOf(Kind.DEVICE,Kind.FUEL,Kind.ENGINE,Kind.VOLUME_STATUS)
+        val displayOnly get()=kind in setOf(Kind.LCD,Kind.DATE,Kind.VIEW)
     }
     /** Only documented PJCAN LCD view groups. Every data card has its own menu. */
     fun forCard(query:Protocol.Query):List<Item> = when(query){
         Protocol.Query.ENGINE->listOf(Item.ENGINE_STATE,Item.ENGINE_HOURS,Item.ENGINE_REV,Item.COOLANT,Item.RPM,Item.LOAD,Item.THROTTLE)
         Protocol.Query.FUEL->listOf(Item.FUEL_NOW,Item.FUEL_AVG)
         Protocol.Query.MOVEMENT->listOf(Item.SPEED,Item.AVG_SPEED,Item.RANGE)
-        Protocol.Query.DEVICE->listOf(Item.VOLTAGE,Item.UPTIME)
+        Protocol.Query.DEVICE->listOf(Item.VOLTAGE,Item.UPTIME,Item.VOLUME_STATUS)
         Protocol.Query.CLIMATE->listOf(Item.CLIMATE)
         Protocol.Query.DOORS->listOf(Item.DOOR_VIEW)
         Protocol.Query.TEMPERATURE->listOf(Item.TEMP)
@@ -60,6 +62,9 @@ object AdapterSettings {
         "Штатный LCD" to listOf(Item.LCD,Item.WELCOME,Item.DATETIME,Item.DATE_VIEW,Item.MEDIA,Item.VOLUME),
         "Адаптер / магнитола" to listOf(Item.DOORS,Item.HEAD,Item.DEVICE,Item.FUEL,Item.ENGINE)
     )
+    data class Sound(val muted:Boolean,val level:Int)
+    fun sound(payload:ByteArray):Sound?=if(payload.size==2)
+        Sound(bit(payload[0],0),unsigned(payload[1])) else null
     fun unsigned(b:Byte)=b.toInt() and 255
     fun bit(b:Byte,bit:Int)=unsigned(b) and (1 shl bit)!=0
     fun updateBit(b:Byte,bit:Int,on:Boolean)=

@@ -16,9 +16,14 @@ class ControlAvailabilityTest {
     @Test fun entryAtTrafficStopDoesNotRequireHandbrake(){
         val stopped=ControlAvailability.evaluate(true,1,false,false,true,0.0,false,false)
         assertTrue(stopped.permits(Protocol.OnboardButton.HOLD_INFO))
-        assertFalse(stopped.permits(Protocol.OnboardButton.HOLD_CLOCK))
-        assertFalse(stopped.permits(Protocol.OnboardButton.FORMAT))
-        assertFalse(stopped.write)
+        assertTrue(stopped.permits(Protocol.OnboardButton.HOLD_CLOCK))
+        assertTrue(stopped.permits(Protocol.OnboardButton.FORMAT))
+        assertTrue(stopped.write)
+        assertTrue(stopped.permitsSetting(AdapterSettings.Item.LCD))
+        assertTrue(stopped.permitsSetting(AdapterSettings.Item.VOLUME))
+        assertFalse(stopped.permitsSetting(AdapterSettings.Item.HEAD))
+        assertFalse(stopped.permitsSetting(AdapterSettings.Item.DOORS))
+        assertFalse(stopped.permitsSetting(AdapterSettings.Item.VOLUME_STATUS))
     }
     @Test fun parkedVerifiedVehicleCanConfigure(){
         val parked=ControlAvailability.evaluate(true,1,false,false,true,0.0,true,false)
@@ -50,7 +55,7 @@ class ControlAvailabilityTest {
     @Test fun allLcdSettingsAreReachableExactlyOnce(){
         val cardItems=Protocol.telemetryQueries.flatMap(AdapterSettings::forCard)
         assertTrue(Protocol.telemetryQueries.all{AdapterSettings.forCard(it).isNotEmpty()})
-        assertTrue(cardItems.all{it.kind==AdapterSettings.Kind.VIEW})
+        assertTrue(cardItems.all{it.kind==AdapterSettings.Kind.VIEW || it.kind==AdapterSettings.Kind.VOLUME_STATUS})
         val all=cardItems+AdapterSettings.generalGroups.flatMap{it.second}
         assertEquals(AdapterSettings.Item.entries.size,all.size)
         assertEquals(AdapterSettings.Item.entries.toSet(),all.toSet())

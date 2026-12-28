@@ -87,6 +87,13 @@ On-car validation: read LCD settings first; check logo/hello and format, change 
 ### 0.7.1 — LCD text input on CC4
 Clear the dialog's IME-blocking window flags after show and when dynamic fields are added; request the Android keyboard when the text field is tapped. An optional ABC/123 keyboard works entirely in the app if the head unit's IME is unavailable. Its Done button only edits the pending field and does not send anything to PJCAN; Apply and the existing confirmation/readback remain required. No telemetry or CAN protocol changes.
 
+### 0.7.3 — ввод, меню LCD, диагностика
+- Меню карточек «Данные»: список слева, справа форма параметров; длительность и пауза в одной строке.
+- Штатная IME открывается в отдельном верхнем окне. Done/Enter сохраняет черновик, «Применить» записывает с проверкой. Локальный ввод остаётся резервным.
+- E1 — проверка громкости ГУ и Mute только на чтение; сравнение с Android STREAM_MUSIC и журналирование изменений. E3 не меняется автоматически.
+- ACC не означает ON. Неопределённый ручник отображается нейтрально; ангельские глазки только при подтверждённом ON и отпущенном ручнике. Диагностика ключа ACC/ON использует снимки и пассивную запись CAN (начало в ON с ручником). Нет подтверждённого отдельного IGN-бита.
+- LCD и часы: запись при подтверждённой модели, ACC/ON и свежей скорости 0; изменения интеграции дверей/ГУ по-прежнему требуют сигнала ручника. 
+
 ### 0.7.2 — LCD, БК, настройки
 - «Данные»: меню ☰ у каждой карточки. Список только соответствующих документированных LCD-параметров, автоматическое чтение выбранного параметра, явное применение, обратное чтение. Обновление вручную доступно для повторной проверки.
 - «Настройки»: общие параметры LCD / дата и время / интеграция и диагностика PJCAN. Синхронизация времени только по явному действию пользователя; часы CC4 могут меняться после Wi-Fi.

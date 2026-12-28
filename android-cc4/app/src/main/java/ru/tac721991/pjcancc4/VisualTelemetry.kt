@@ -20,7 +20,9 @@ internal class VisualTelemetry {
     // PJ41 exposes ACC, parking brake, reverse, turn pulses and high beam.
     // No separate ignition, low-beam or position-lamp field is available.
     val liveSensors get() = sensors?.takeIf { live }
-    val lamps get() = VehicleLamps.from(liveSensors)
+    val ignition get()=IgnitionEvidence.from(liveSensors,engine?.running?.takeIf{live})
+    val parkingBrake get()=IgnitionEvidence.brake(liveSensors,engine?.running?.takeIf{live})
+    val lamps get() = VehicleLamps.from(liveSensors,engine?.running?.takeIf{live})
     val flowFan: Int get() = climate?.takeIf { live && it.on && it.fan in 1..7 }?.fan ?: 0
     val setpoint: Double? get() = climate?.takeIf { it.on && !it.ambient }?.temperature
     val setpointCelsius:Double? get()=climate?.let{ cl->
@@ -48,14 +50,14 @@ internal data class VehicleLamps(
     val angelEyes:Boolean?, val driverBelt:BeltStatus, val passengerBelt:BeltStatus
 ) {
     companion object {
-        fun from(s:Protocol.Reading.Sensors?):VehicleLamps {
+        fun from(s:Protocol.Reading.Sensors?,running:Boolean?=null):VehicleLamps {
             fun belt(fastened:Boolean?)=when {
                 s?.acc!=true || fastened==null -> BeltStatus.UNKNOWN
                 fastened -> BeltStatus.FASTENED
                 else -> BeltStatus.UNFASTENED
             }
             return VehicleLamps(s?.left,s?.right,s?.reverse,s?.highBeam,
-                s?.let{it.acc && !it.handbrake},belt(s?.driverBelt),belt(s?.passengerBelt))
+                IgnitionEvidence.angelEyes(s,running),belt(s?.driverBelt),belt(s?.passengerBelt))
         }
     }
 }

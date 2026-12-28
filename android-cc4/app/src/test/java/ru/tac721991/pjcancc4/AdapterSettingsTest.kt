@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdapterSettingsTest {
+    @Test fun readOnlyVolumeTelemetry(){
+        val item=AdapterSettings.Item.VOLUME_STATUS
+        assertArrayEquals(byteArrayOf(0xe1.toByte(),0,0),AdapterSettings.read(item))
+        val payload=AdapterSettings.decode(item,byteArrayOf(0xe1.toByte(),2,0,1,23))!!
+        assertEquals(AdapterSettings.Sound(true,23),AdapterSettings.sound(payload))
+        assertNull(AdapterSettings.write(item,payload,payload))
+        assertEquals(0xe3,AdapterSettings.Item.VOLUME.id)
+    }
     private val lcd=AdapterSettings.Item.LCD
     @Test fun lcdReadAndWritePreservesModelAndReservedBits(){
         val base=ByteArray(46).apply{this[0]=0xa0.toByte();this[1]=1}

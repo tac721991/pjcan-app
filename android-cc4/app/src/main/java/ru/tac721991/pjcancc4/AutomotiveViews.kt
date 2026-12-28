@@ -160,7 +160,7 @@ internal class VehicleArtView(context:Context,model:VisualTelemetry):AutomotiveV
         drawTachometer(c,rightX,rightEnd,engine?.rpm?.takeIf{model.live && it>=0})
         separator(c,18f,H-43f,608f)
         val signals=listOf(Triple(AutoGlyph.POWER,"ACC",sensors?.acc),Triple(AutoGlyph.ENGINE,"ДВС",engine?.running),
-            Triple(AutoGlyph.BRAKE,"Ручник",sensors?.handbrake),Triple(AutoGlyph.REVERSE,"R",sensors?.reverse))
+            Triple(AutoGlyph.BRAKE,"Ручник",model.parkingBrake),Triple(AutoGlyph.REVERSE,"R",sensors?.reverse))
         signals.forEachIndexed{i,(g,label,active)->
             val x=22f+i*153f
             val col=tone(active,if(i==2 || i==3)amber else cyan)
