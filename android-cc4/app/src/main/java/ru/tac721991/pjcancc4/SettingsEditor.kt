@@ -3,10 +3,15 @@ package ru.tac721991.pjcancc4
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.Typeface
+import android.content.Context
+import android.os.Build
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
-import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.util.Date
 import java.util.TimeZone
@@ -26,6 +31,7 @@ internal class SettingsEditor(
     private var canRead=false
     private var canWrite=false
     private var dialog:AlertDialog?=null
+    private var fallbackDialog:AlertDialog?=null
     private var form:LinearLayout?=null
     private var status:TextView?=null
     private var selector:Spinner?=null
@@ -36,7 +42,10 @@ internal class SettingsEditor(
         text=t;textSize=14f;setTextColor(AutomotiveColors.bright);setPadding(dp(3),dp(5),dp(3),dp(5))
     }
     fun show(){
-        val root=column().apply{setPadding(dp(14),dp(5),dp(14),dp(5))}
+        val root=column().apply{
+            setPadding(dp(14),dp(5),dp(14),dp(5))
+            isFocusableInTouchMode=true
+        }
         selector=Spinner(activity).apply{
             adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,items.map{it.title})
         }
@@ -50,11 +59,17 @@ internal class SettingsEditor(
             .setTitle("Настройки PJCAN / LCD").setView(root)
             .setNegativeButton("Закрыть",null).setNeutralButton("Считать",null)
             .setPositiveButton("Применить",null).create()
-        d.setOnDismissListener{ dialog=null;form=null;status=null;selector=null;base=null;collect=null;dismissed() }
+        d.setOnDismissListener{
+            fallbackDialog?.dismiss();fallbackDialog=null
+            dialog=null;form=null;status=null;selector=null;base=null;collect=null;dismissed()
+        }
         dialog=d;d.show();style(d)
         val viewHeight=(activity.window.decorView.height-dp(32)).coerceAtLeast(dp(230))
         d.window?.setLayout((activity.window.decorView.width*.90f).toInt(),viewHeight)
-        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // AlertDialog sees an empty form at show() and may set ALT_FOCUSABLE_IM.
+        // The actual EditTexts arrive later, after a Bluetooth read.
+        enableIme(d)
+        root.requestFocus()
         selector?.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:AdapterView<*>?)=Unit
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
@@ -70,6 +85,92 @@ internal class SettingsEditor(
         }
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{apply()}
         refreshButtons()
+    }
+    private fun enableIme(d:AlertDialog){
+        d.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+    }
+    private fun hideIme(){
+        val w=dialog?.window ?:return
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(w.decorView.windowToken,0)
+    }
+    private fun showIme(field:EditText){
+        val d=dialog ?:return
+        enableIme(d)
+        field.requestFocus()
+        field.post{
+            if(dialog!==d || !field.isAttachedToWindow || !field.hasFocus())return@post
+            val imm=activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(field,InputMethodManager.SHOW_IMPLICIT)
+            if(Build.VERSION.SDK_INT>=30) d.window?.insetsController?.show(WindowInsets.Type.ime())
+        }
+    }
+    /** Backup input for head units with a disabled or unreliable Android IME.
+     * Only stages text in the existing editor; never sends a Bluetooth command. */
+    private fun localKeyboard(target:EditText,title:String,limit:Int,numeric:Boolean){
+        if(fallbackDialog!=null || dialog?.isShowing!=true)return
+        hideIme()
+        val root=column().apply{setPadding(dp(8),dp(4),dp(8),dp(4))}
+        var value=target.text.toString()
+        var lower=false
+        var symbols=false
+        val preview=TextView(activity).apply{
+            textSize=20f;typeface=Typeface.MONOSPACE;setTextColor(Color.WHITE)
+            setPadding(dp(8),dp(6),dp(8),dp(6));setSingleLine(true)
+        }
+        fun update(){preview.text=if(value.isEmpty()) "—" else value;preview.contentDescription=value}
+        root.addView(preview,LinearLayout.LayoutParams(-1,dp(44)))
+        val keys=column()
+        root.addView(keys,LinearLayout.LayoutParams(-1,-2))
+        fun addRow(names:List<String>,action:(String)->Unit){
+            val row=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL}
+            names.forEach{key->
+                row.addView(Button(activity).apply{
+                    text=key;isAllCaps=false;textSize=16f;minWidth=0;minimumWidth=0
+                    minHeight=0;minimumHeight=0;setPadding(dp(1),0,dp(1),0)
+                    contentDescription=key
+                    setOnClickListener{action(key)}
+                },LinearLayout.LayoutParams(0,dp(40),1f))
+            }
+            keys.addView(row,LinearLayout.LayoutParams(-1,-2))
+        }
+        fun append(s:String){if(value.length+s.length<=limit){value+=s;update()}}
+        fun rebuild(){
+            keys.removeAllViews()
+            val rows=if(numeric)listOf("123","456","789","0")
+                else if(symbols)listOf("!\"#\$%&'()*+","-,./:;<=?>","@[\\]^_`{|}","~")
+                else listOf("1234567890","QWERTYUIOP","ASDFGHJKL","ZXCVBNM")
+            rows.forEach{row->
+                val chars=if(lower && !numeric && !symbols)row.lowercase() else row
+                addRow(chars.map{it.toString()},::append)
+            }
+            val actions=if(numeric)listOf("⌫","Очистить")
+                else listOf(if(lower)"ABC" else "abc",if(symbols)"Буквы" else "123 / #","Пробел","⌫","Очистить")
+            addRow(actions){key->
+                when(key){
+                    "ABC","abc"->{lower=!lower;symbols=false;rebuild()}
+                    "Буквы","123 / #"->{symbols=!symbols;rebuild()}
+                    "Пробел"->append(" ")
+                    "⌫"->{value=value.dropLast(1);update()}
+                    "Очистить"->{value="";update()}
+                }
+            }
+        }
+        update();rebuild()
+        val local=AlertDialog.Builder(activity,android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(title).setView(root).setNegativeButton("Отмена",null)
+            .setPositiveButton("Готово"){_,_->
+                if(dialog?.isShowing==true && target.isAttachedToWindow){
+                    target.setText(value);target.setSelection(target.length())
+                }
+            }.create()
+        fallbackDialog=local
+        local.setOnDismissListener{if(fallbackDialog===local)fallbackDialog=null}
+        local.show();style(local)
+        local.window?.setLayout((activity.window.decorView.width*.92f).toInt(),-2)
     }
     fun dismiss(){dialog?.dismiss()}
     fun availability(check:Boolean,send:Boolean){
@@ -96,6 +197,7 @@ internal class SettingsEditor(
     }
     private fun render(key:AdapterSettings.Item,p:ByteArray){
         val col=form ?:return
+        dialog?.let(::enableIme)
         col.removeAllViews()
         collect=null
         fun flag(t:String,bit:Int):CheckBox=CheckBox(activity).apply{
@@ -110,13 +212,24 @@ internal class SettingsEditor(
         }
         fun field(title:String,current:String,limit:Int,numeric:Boolean=false):EditText{
             col.addView(label(title))
-            return EditText(activity).apply{
+            val input=EditText(activity).apply{
                 textSize=15f;setTextColor(Color.WHITE);setSingleLine(true)
                 inputType=if(numeric)InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
                 filters=arrayOf(InputFilter.LengthFilter(limit))
                 setText(current)
-                col.addView(this,LinearLayout.LayoutParams(-1,dp(46)))
+                isFocusable=true;isFocusableInTouchMode=true;showSoftInputOnFocus=true
+                setOnClickListener{showIme(this)}
             }
+            val row=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL}
+            row.addView(input,LinearLayout.LayoutParams(0,dp(46),1f))
+            row.addView(Button(activity).apply{
+                text=if(numeric)"123" else "ABC"
+                contentDescription="Встроенная клавиатура: $title"
+                isAllCaps=false;isFocusable=false
+                setOnClickListener{localKeyboard(input,title,limit,numeric)}
+            },LinearLayout.LayoutParams(dp(78),dp(46)))
+            col.addView(row,LinearLayout.LayoutParams(-1,-2))
+            return input
         }
         fun note(t:String){col.addView(label(t))}
         fun err(t:String):ByteArray?{status?.text=t;return null}
@@ -204,6 +317,7 @@ internal class SettingsEditor(
         val target=collect?.invoke() ?:return
         if(AdapterSettings.write(selected,b,target)==null){status?.text="Изменение не разрешено.";return}
         if(b.contentEquals(target)){status?.text="Нет изменений.";return}
+        hideIme()
         val confirm=AlertDialog.Builder(activity,android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Применить настройки?")
             .setMessage("${selected.title}\nЗапись в PJCAN с последующим контрольным чтением. Не меняй положение автомобиля.")
