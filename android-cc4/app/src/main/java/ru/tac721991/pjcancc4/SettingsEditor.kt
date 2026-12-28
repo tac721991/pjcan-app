@@ -104,7 +104,7 @@ internal class SettingsEditor(
             minHeight=dp(38)
             col.addView(this,LinearLayout.LayoutParams(-1,-2))
         }
-        fun flags(names:List<Pair<Int,String>>):List<Pair<Int,CheckBox>>=names.map{(bit,t)->bit to flag(t,bit)}
+        fun flags(names:List<Pair<Int,String>>):List<Pair<Int,CheckBox>> = names.map{(bit,t)->bit to flag(t,bit)}
         fun editedFlags(controls:List<Pair<Int,CheckBox>>)=p.copyOf().also{a->
             controls.forEach{(bit,v)->a[0]=AdapterSettings.updateBit(a[0],bit,v.isChecked)}
         }
