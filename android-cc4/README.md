@@ -86,3 +86,10 @@ On-car validation: read LCD settings first; check logo/hello and format, change 
 
 ### 0.7.1 — LCD text input on CC4
 Clear the dialog's IME-blocking window flags after show and when dynamic fields are added; request the Android keyboard when the text field is tapped. An optional ABC/123 keyboard works entirely in the app if the head unit's IME is unavailable. Its Done button only edits the pending field and does not send anything to PJCAN; Apply and the existing confirmation/readback remain required. No telemetry or CAN protocol changes.
+
+### 0.7.2 — LCD, БК, настройки
+- «Данные»: меню ☰ у каждой карточки. Список только соответствующих документированных LCD-параметров, автоматическое чтение выбранного параметра, явное применение, обратное чтение. Обновление вручную доступно для повторной проверки.
+- «Настройки»: общие параметры LCD / дата и время / интеграция и диагностика PJCAN. Синхронизация времени только по явному действию пользователя; часы CC4 могут меняться после Wi-Fi.
+- Проверка модели LCD выполняется один раз при запуске онлайн-потока (без ручного нажатия, без записи); если модель не подтверждена, команды и записи блокируются.
+- Короткие CLOCK/INFO: подключение, подтверждённая Mazda 3 BK и свежий ACC, без требования скорости 0 и ручника. Удержание INFO только при скорости 0, с подтверждением возможного сброса расхода, ручник необязателен. Настройка штатных часов и запись конфигурации — на стоянке с ручником. Чтение конфигурации разрешено без ручника.
+- Изображения автомобиля, климат, CAN-диагностика света и форматы BLE команд не изменены. Проверка на CC4/PJCAN требуется.

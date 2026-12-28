@@ -6,7 +6,7 @@ import android.graphics.drawable.Drawable
 /** Consistent, original automotive outline symbols on a 32-unit square. */
 internal enum class AutoGlyph {
     CAR,FAN,DATA,CLOCK,BLUETOOTH,JOURNAL,BATTERY,THERMOMETER,FUEL,CONSUMPTION,COOLANT,
-    BELT,LEFT,RIGHT,POWER,SNOW,FACE,FEET,WINDSHIELD,INTAKE,RECIRC,REAR_DEFROST,ENGINE,BRAKE,REVERSE
+    BELT,LEFT,RIGHT,POWER,SNOW,FACE,FEET,WINDSHIELD,INTAKE,RECIRC,REAR_DEFROST,ENGINE,BRAKE,REVERSE,SETTINGS
 }
 
 internal object GlyphPainter {
@@ -95,6 +95,19 @@ internal object GlyphPainter {
             }
             AutoGlyph.ENGINE->{path{moveTo(3f,12f);lineTo(8f,12f);lineTo(8f,7f);lineTo(22f,7f);lineTo(25f,11f);lineTo(29f,11f);lineTo(29f,25f);lineTo(26f,25f);lineTo(24f,22f);lineTo(8f,22f);lineTo(8f,19f);lineTo(3f,19f);close()};line(13f,4f,20f,4f)}
             AutoGlyph.BRAKE->{circle(16f,16f,10f);c.drawArc(RectF(1f,1f,31f,31f),128f,102f,false,p);c.drawArc(RectF(1f,1f,31f,31f),-52f,102f,false,p);lettering("P",16f,21f,14f)}
+            AutoGlyph.SETTINGS->{
+                circle(16f,16f,4.5f)
+                path{
+                    for(i in 0 until 32){
+                        val a=(i*.19634954084936207)-.19634954084936207/2
+                        val r=if(i%4==1 || i%4==2)14f else 11f
+                        val x=16f+(r*kotlin.math.cos(a)).toFloat()
+                        val y=16f+(r*kotlin.math.sin(a)).toFloat()
+                        if(i==0)moveTo(x,y)else lineTo(x,y)
+                    }
+                    close()
+                }
+            }
             AutoGlyph.REVERSE->{rect(4f,4f,28f,28f,5f);lettering("R",16f,22f,18f)}
         }
         c.restore()
@@ -105,7 +118,7 @@ internal class NavGlyph(private val page:Int,private val size:Int,private val to
     override fun getIntrinsicWidth()=size
     override fun getIntrinsicHeight()=size
     override fun draw(c:Canvas) {
-        val glyph=when(page){6->AutoGlyph.CAR;5->AutoGlyph.FAN;1->AutoGlyph.DATA;2->AutoGlyph.CLOCK;3->AutoGlyph.BLUETOOTH;else->AutoGlyph.JOURNAL}
+        val glyph=when(page){6->AutoGlyph.CAR;5->AutoGlyph.FAN;1->AutoGlyph.DATA;2->AutoGlyph.CLOCK;3->AutoGlyph.BLUETOOTH;7->AutoGlyph.SETTINGS;else->AutoGlyph.JOURNAL}
         GlyphPainter.draw(c,glyph,bounds.exactCenterX(),bounds.exactCenterY(),minOf(bounds.width(),bounds.height()).toFloat(),tone)
     }
     override fun setAlpha(alpha:Int){}

@@ -23,7 +23,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun reading(query: Protocol.Query, reading: Protocol.Reading)
         fun unavailable(query: Protocol.Query, reason: String)
         fun polling(active: Boolean, live: Boolean)
-        fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String)
+        fun onboardControls(access: ControlAvailability)
         fun onboardResult(message: String)
         fun settingResult(item:AdapterSettings.Item, payload:ByteArray?, message:String)
         fun lightScanStatus(message:String, active:Boolean)
@@ -67,8 +67,8 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private var lastDevice: Protocol.Reading.Device? = null
     private var lastMovement: Protocol.Reading.Movement? = null
     private var lastSensors: Protocol.Reading.Sensors? = null
-    private data class OnboardUi(val canCheck: Boolean, val canSend: Boolean, val canHold: Boolean, val status: String)
-    private var lastOnboardUi: OnboardUi? = null
+    private var modelCheckAttempted=false
+    private var lastOnboardUi: ControlAvailability? = null
     private enum class ConfigStage { READ, PREFLIGHT, WRITE, VERIFY }
     private data class ConfigTxn(val item:AdapterSettings.Item, val base:ByteArray?, val target:ByteArray?,
         var stage:ConfigStage, var ack:Boolean=false, var reply:ByteArray?=null)
@@ -188,56 +188,63 @@ class BleClient(private val context: Context, private val listener: Listener) {
         setState(State.READY);startTelemetry(true)
     }
 
-    private fun streamEligible(): Boolean {
-        val now = SystemClock.elapsedRealtime()
-        fun fresh(q: Protocol.Query) = lastSeen[q]?.let { now - it <= 1800 } == true
-        return state == State.STREAMING && !stopRequested &&
-            version == Protocol.Reading.Version(4, 1, 8, 1) &&
-            lastDevice?.activated == true && lastDevice?.hardware?.startsWith("4.2.") == true &&
-            lastMovement?.speed == 0.0 && lastSensors?.acc == true &&
-            fresh(Protocol.Query.DEVICE) && fresh(Protocol.Query.MOVEMENT) && fresh(Protocol.Query.SENSORS)
-    }
+    private fun fresh(q:Protocol.Query):Boolean =
+        lastSeen[q]?.let{SystemClock.elapsedRealtime()-it <= 1800} == true
+
+    private fun onlineEligible():Boolean =
+        state==State.STREAMING && !stopRequested &&
+        version==Protocol.Reading.Version(4,1,8,1) &&
+        lastDevice?.activated==true && lastDevice?.hardware?.startsWith("4.2.")==true &&
+        fresh(Protocol.Query.DEVICE)
+
+    private fun accOn()=fresh(Protocol.Query.SENSORS) && lastSensors?.acc==true
+    private fun parkingBrake()=fresh(Protocol.Query.SENSORS) && lastSensors?.handbrake==true
+    private fun speed()=lastMovement?.speed?.takeIf{fresh(Protocol.Query.MOVEMENT)}
+    private fun streamEligible()=onlineEligible() && accOn() && speed()==0.0
+    private fun access()=ControlAvailability.evaluate(onlineEligible(),onboard?.carModel,
+        onboardExchange?.let{it.button==null}==true, onboardExchange!=null || configTxn!=null,
+        accOn(),speed(),parkingBrake(),SystemClock.elapsedRealtime()<onboardCooldownUntil)
 
     private fun updateOnboardControls() {
-        val eligible = streamEligible()
-        val busy = onboardExchange != null || configTxn != null
-        val canCheck = eligible && !busy
-        val canSend = canCheck && onboard?.carModel == Protocol.MAZDA_3_BK && lastSensors?.handbrake==true
-        val canHold = canSend && SystemClock.elapsedRealtime() >= onboardCooldownUntil
-        val message = when {
-            state != State.STREAMING || stopRequested -> "Запусти наблюдение на стоящем автомобиле."
-            version != Protocol.Reading.Version(4, 1, 8, 1) -> "Управление проверяется только на прошивке 4.1.8.1."
-            !eligible -> "Нужны свежие показания: PJCAN 4.2, ACC включён, скорость 0."
-            busy -> "Обмен с PJCAN…"
-            onboard == null -> "Проверь модель автомобиля перед управлением."
-            onboard?.carModel != Protocol.MAZDA_3_BK -> "Модель в PJCAN не Mazda 3 BK (ID ${onboard?.carModel}). Команды заблокированы."
-            lastSensors?.handbrake!=true -> "Mazda 3 BK • для управления включи ручник."
-            else -> "Mazda 3 BK • управление доступно. Только на стоянке."
-        }
-        val ui = OnboardUi(canCheck, canSend, canHold, message)
-        if (lastOnboardUi != ui) {
-            lastOnboardUi = ui
-            listener.onboardControls(canCheck, canSend, canHold, message)
+        val ui=access()
+        if(lastOnboardUi!=ui){
+            lastOnboardUi=ui
+            listener.onboardControls(ui)
         }
     }
 
-    fun checkOnboard() {
-        if (!streamEligible() || onboardExchange != null || configTxn!=null) { updateOnboardControls(); return }
-        onboard = null
+    /** Read once per streaming session. A missing reply after an ATT ACK must not
+     * repeatedly tear down an otherwise healthy telemetry connection. */
+    private fun maybeCheckOnboard(){
+        if(modelCheckAttempted || onboard!=null || !onlineEligible() || onboardExchange!=null ||
+            configTxn!=null || mtuSize<52)return
+        modelCheckAttempted=true
+        log("БК: автоматическая проверка модели")
         beginOnboard(Protocol.OnboardExchange(null))
     }
 
-    fun pressOnboard(button: Protocol.OnboardButton) {
-        if (!streamEligible() || lastSensors?.handbrake!=true || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null || configTxn!=null ||
-            (button.longPress && SystemClock.elapsedRealtime() < onboardCooldownUntil)) { updateOnboardControls(); return }
+    fun pressOnboard(button:Protocol.OnboardButton){
+        val ui=access()
+        if(!ui.permits(button)){
+            updateOnboardControls()
+            listener.onboardResult("Команда не отправлена: "+when(button){
+                Protocol.OnboardButton.HOLD_INFO->"вход в БК при остановке; дождись завершения обмена."
+                Protocol.OnboardButton.INFO,Protocol.OnboardButton.CLOCK->ui.status
+                else->"для настройки нужна стоянка с ручником."
+            })
+            return
+        }
         beginOnboard(Protocol.OnboardExchange(button))
     }
 
-    /** Config operations share the same ATT lane as onboard buttons and telemetry stop. */
-    private fun configEligible()=streamEligible() && lastSensors?.handbrake==true && onboardExchange==null
+    /** Read settings while connected; actual writes still require a confirmed model
+     * and stationary vehicle. Recheck before entering WRITE. */
+    private fun writeEligible()=streamEligible() && parkingBrake() &&
+        onboardExchange==null && onboard?.carModel==Protocol.MAZDA_3_BK
     fun readSetting(item:AdapterSettings.Item){
-        if(!configEligible() || configTxn!=null || mtuSize<item.readSize+6){
-            listener.settingResult(item,null,"Нужен онлайн-поток, ACC, скорость 0, ручник и достаточный MTU.");return
+        if(!access().read || mtuSize<item.readSize+6){
+            listener.settingResult(item,null,if(mtuSize<item.readSize+6)
+                "Недостаточный MTU для чтения." else "Чтение недоступно: нужен онлайн и свободный обмен.");return
         }
         configSnapshots.remove(item)
         val txn=ConfigTxn(item,null,null,ConfigStage.READ)
@@ -247,9 +254,12 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
     fun writeSetting(item:AdapterSettings.Item,base:ByteArray,target:ByteArray){
         val snapshot=configSnapshots[item]
-        if(!configEligible() || configTxn!=null || onboard?.carModel!=Protocol.MAZDA_3_BK ||
-            snapshot==null || !snapshot.contentEquals(base) || mtuSize<maxOf(item.size,item.readSize)+6 || AdapterSettings.write(item,base,target)==null){
-            listener.settingResult(item,null,"Запись заблокирована. Проверь Mazda 3 BK, ручник и считай настройки заново.");return
+        if(!access().write){
+            listener.settingResult(item,null,"Запись недоступна: "+access().settingsStatus);return
+        }
+        if(snapshot==null || !snapshot.contentEquals(base) || mtuSize<maxOf(item.size,item.readSize)+6 ||
+            AdapterSettings.write(item,base,target)==null){
+            listener.settingResult(item,null,"Запись заблокирована: обнови настройки и проверь значения.");return
         }
         val txn=ConfigTxn(item,base.copyOf(),target.copyOf(),ConfigStage.PREFLIGHT)
         configTxn=txn
@@ -326,7 +336,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             ConfigStage.PREFLIGHT->{
                 if(!AdapterSettings.sameBase(txn.item,txn.base!!,payload)){
                     finishConfig(payload,"Настройка уже изменилась. Проверь новые значения; ничего не записано.")
-                }else if(!configEligible() || onboard?.carModel!=Protocol.MAZDA_3_BK){
+                }else if(!writeEligible()){
                     finishConfig(null,"Условия записи больше не выполняются. Ничего не записано.")
                 }else configStage(txn,ConfigStage.WRITE)
             }
@@ -360,8 +370,17 @@ class BleClient(private val context: Context, private val listener: Listener) {
         cancelOnboardTimer()
         onboardTimer = Runnable {
             onboardTimer = null
-            listener.onboardResult("$reason. Проверь штатный дисплей; автоматического повтора нет.")
-            fail(reason)
+            val exchange=onboardExchange
+            if(exchange!=null && exchange.button==null && exchange.writeConfirmed){
+                onboardExchange=null
+                log("БК: $reason. Телеметрия продолжится, управление не разрешено.")
+                listener.onboardResult("Нет ответа проверки модели. Переподключи PJCAN.")
+                updateOnboardControls()
+                if(stopRequested)sendStreamStop()
+            }else{
+                listener.onboardResult("$reason. Проверь штатный дисплей; автоматического повтора нет.")
+                fail(reason)
+            }
         }.also { handler.postDelayed(it, ms) }
     }
 
@@ -623,7 +642,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
                 } else {
                     streamAck = true
                     if (stopRequested) sendStreamStop()
-                    else if (streamSeen) enterStream()
+                    else if (streamSeen) { enterStream(); maybeCheckOnboard() }
                     else timeout(3_000) { streamFailed("Нет пакетов ChoiceValue") }
                 }
                 return@onGatt
@@ -766,6 +785,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             lastMovement = null
             lastSensors = null
             onboard = null
+            modelCheckAttempted=false
             configSnapshots.clear()
             streamStartedAt = SystemClock.elapsedRealtime()
             lastPacketAt = 0L
@@ -829,6 +849,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             if (now - (lastSeen[q] ?: streamStartedAt) > 4000) listener.unavailable(q, "Нет свежего ответа")
         }
         if (streamAck) enterStream()
+        maybeCheckOnboard()
         updateOnboardControls()
     }
 
@@ -1004,6 +1025,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (onboardExchange != null) log("БК: ожидавшаяся операция прервана, не повторяем")
         onboardExchange = null
         onboard = null
+        modelCheckAttempted=false
         lastDevice = null
         lastMovement = null
         lastSensors = null

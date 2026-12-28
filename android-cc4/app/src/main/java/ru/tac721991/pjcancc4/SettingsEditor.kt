@@ -19,21 +19,25 @@ import java.util.TimeZone
 /** Native editor, separate from the dashboard. No write on selection, typing or dismiss. */
 internal class SettingsEditor(
     private val activity:Activity,
+    private val title:String,
+    private val items:List<AdapterSettings.Item>,
     private val read:(AdapterSettings.Item)->Unit,
     private val write:(AdapterSettings.Item,ByteArray,ByteArray)->Unit,
     private val style:(AlertDialog)->Unit,
     private val dismissed:()->Unit
 ) {
-    private val items=AdapterSettings.Item.entries
     private var item=items.first()
     private var base:ByteArray?=null
     private var pending=false
+    private var autoReadPending=true
     private var canRead=false
     private var canWrite=false
     private var dialog:AlertDialog?=null
     private var fallbackDialog:AlertDialog?=null
     private var form:LinearLayout?=null
     private var status:TextView?=null
+    private var availabilityNote:TextView?=null
+    private var accessMessage=""
     private var selector:Spinner?=null
     private var collect:(()->ByteArray?)?=null
     private fun dp(v:Int)=(v*activity.resources.displayMetrics.density+.5f).toInt()
@@ -49,23 +53,25 @@ internal class SettingsEditor(
         selector=Spinner(activity).apply{
             adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,items.map{it.title})
         }
-        root.addView(selector,LinearLayout.LayoutParams(-1,dp(48)))
-        status=label("Выбери раздел и считай текущие значения. Для записи: ACC, скорость 0, ручник, проверенная Mazda 3 BK.")
+        if(items.size>1)root.addView(selector,LinearLayout.LayoutParams(-1,dp(48)))
+        status=label("Загрузка текущих параметров…")
         root.addView(status)
+        availabilityNote=label(accessMessage).apply{setTextColor(AutomotiveColors.muted);textSize=12f}
+        root.addView(availabilityNote)
         form=column()
         root.addView(ScrollView(activity).apply{isFillViewport=false;addView(form)},
             LinearLayout.LayoutParams(-1,0,1f))
         val d=AlertDialog.Builder(activity,android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Настройки PJCAN / LCD").setView(root)
-            .setNegativeButton("Закрыть",null).setNeutralButton("Считать",null)
+            .setTitle(title).setView(root)
+            .setNegativeButton("Закрыть",null).setNeutralButton("Обновить",null)
             .setPositiveButton("Применить",null).create()
         d.setOnDismissListener{
             fallbackDialog?.dismiss();fallbackDialog=null
-            dialog=null;form=null;status=null;selector=null;base=null;collect=null;dismissed()
+            dialog=null;form=null;status=null;availabilityNote=null;selector=null;base=null;collect=null;autoReadPending=false;dismissed()
         }
         dialog=d;d.show();style(d)
-        val viewHeight=(activity.window.decorView.height-dp(32)).coerceAtLeast(dp(230))
-        d.window?.setLayout((activity.window.decorView.width*.90f).toInt(),viewHeight)
+        val viewHeight=(activity.window.decorView.height-dp(24)).coerceAtLeast(dp(230))
+        d.window?.setLayout((activity.window.decorView.width*.77f).toInt(),minOf(viewHeight,dp(440)))
         // AlertDialog sees an empty form at show() and may set ALT_FOCUSABLE_IM.
         // The actual EditTexts arrive later, after a Bluetooth read.
         enableIme(d)
@@ -73,18 +79,30 @@ internal class SettingsEditor(
         selector?.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:AdapterView<*>?)=Unit
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
-                if(item==items[position] && base!=null)return
+                if(item==items[position])return
+                if(pending)return
                 item=items[position];base=null;collect=null;form?.removeAllViews()
-                status?.text="Считай текущие значения: ${item.title}."
+                autoReadPending=true
+                status?.text="Загрузка: ${item.title}…"
                 refreshButtons()
+                scheduleRead()
             }
         }
         d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{
-            pending=true;base=null;collect=null;form?.removeAllViews();refreshButtons()
-            read(item)
+            autoReadPending=true;startRead()
         }
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{apply()}
         refreshButtons()
+        scheduleRead()
+    }
+    private fun scheduleRead(){
+        dialog?.window?.decorView?.post{if(autoReadPending && canRead && !pending && dialog?.isShowing==true)startRead()}
+    }
+    private fun startRead(){
+        if(!canRead || pending || dialog?.isShowing!=true)return
+        autoReadPending=false;pending=true;base=null;collect=null;form?.removeAllViews()
+        status?.text="Чтение настроек…"
+        refreshButtons();read(item)
     }
     private fun enableIme(d:AlertDialog){
         d.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
@@ -173,26 +191,36 @@ internal class SettingsEditor(
         local.window?.setLayout((activity.window.decorView.width*.92f).toInt(),-2)
     }
     fun dismiss(){dialog?.dismiss()}
-    fun availability(check:Boolean,send:Boolean){
-        canRead=check;canWrite=send;refreshButtons()
+    fun availability(check:Boolean,send:Boolean,message:String){
+        canRead=check;canWrite=send;accessMessage=message;refreshButtons();scheduleRead()
     }
     fun invalidate(){
-        pending=false;base=null;collect=null;form?.removeAllViews()
-        status?.text="Соединение или поток остановлены. Считай настройки заново."
+        pending=false;base=null;collect=null;autoReadPending=true;form?.removeAllViews()
+        status?.text="Ожидание подключения для чтения параметров."
         refreshButtons()
     }
     private fun refreshButtons(){
         val d=dialog ?:return
         d.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled=canRead && !pending
-        d.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=canWrite && !pending && item.editable && base!=null && collect!=null
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.apply{
+            text=if(item.kind==AdapterSettings.Kind.DATE)"Синхронизировать" else "Применить"
+            isEnabled=canWrite && !pending && item.editable && base!=null && collect!=null
+        }
+        availabilityNote?.text=when{
+            pending->""
+            !item.editable->"Только чтение."
+            !canWrite->accessMessage
+            base==null->"Ожидание чтения. При ошибке — Обновить."
+            else->""
+        }
         selector?.isEnabled=!pending
     }
     fun result(key:AdapterSettings.Item,payload:ByteArray?,message:String){
-        if(key!=item || dialog==null)return
+        if(key!=item || dialog==null || !pending)return
         status?.text=message
         pending=payload==null && message.endsWith("…")
         if(payload!=null){base=payload.copyOf();render(key,payload)}
-        else if(!pending){base=null;collect=null;form?.removeAllViews()}
+        else if(!pending){base=null;collect=null}
         refreshButtons()
     }
     private fun render(key:AdapterSettings.Item,p:ByteArray){
@@ -255,7 +283,7 @@ internal class SettingsEditor(
             AdapterSettings.Kind.DATE->{
                 val f=flags(listOf(0 to "Дата",1 to "Время",2 to "День недели",3 to "Дата и день недели",
                     4 to "Время и день недели",5 to "Полная дата и время"))
-                note("Время PJCAN: ${Date(AdapterSettings.uint32(p,2)*1000)}. Применение синхронизирует дату, время и часовой пояс по CC4. Часы самой приборной панели настраиваются кнопками CLOCK / H / M.")
+                note("Метка времени в PJCAN: ${Date(AdapterSettings.uint32(p,2)*1000)}. Синхронизация вручную запишет время и часовой пояс CC4. Текущее время CC4: ${Date()}. Проверь перед записью.")
                 collect={
                     val target=editedFlags(f);val now=System.currentTimeMillis()
                     if(AdapterSettings.syncClock(target,now/1000,TimeZone.getDefault().getOffset(now)))target
@@ -318,9 +346,12 @@ internal class SettingsEditor(
         if(AdapterSettings.write(selected,b,target)==null){status?.text="Изменение не разрешено.";return}
         if(b.contentEquals(target)){status?.text="Нет изменений.";return}
         hideIme()
+        if(selected.kind==AdapterSettings.Kind.VIEW){
+            pending=true;refreshButtons();write(selected,b,target);return
+        }
         val confirm=AlertDialog.Builder(activity,android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Применить настройки?")
-            .setMessage("${selected.title}\nЗапись в PJCAN с последующим контрольным чтением. Не меняй положение автомобиля.")
+            .setMessage(if(selected.kind==AdapterSettings.Kind.DATE) "Записать дату и время CC4: ${Date()}? Проверь часы магнитолы." else "${selected.title}\nЗапись в PJCAN с последующим контрольным чтением.")
             .setNegativeButton("Отмена",null).setPositiveButton("Записать"){_,_->
                 if(item==selected && canWrite && !pending && dialog!=null){
                     val finalTarget=if(selected.kind==AdapterSettings.Kind.DATE)collect?.invoke() else target

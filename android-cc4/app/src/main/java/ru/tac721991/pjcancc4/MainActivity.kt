@@ -87,13 +87,11 @@ class MainActivity : Activity(), BleClient.Listener {
     private lateinit var journal: LinearLayout
     private lateinit var controls: LinearLayout
     private var settingsEditor:SettingsEditor?=null
-    private var canCheckSettings=false
-    private var canWriteSettings=false
+    private var controlAccess=ControlAvailability.evaluate(false,null,false,false,false,null,false,false)
+    private lateinit var settingsPage:LinearLayout
     private lateinit var controlStatus: TextView
     private lateinit var controlResult: TextView
-    private lateinit var checkControlButton: Button
-    private val controlButtons = mutableListOf<Button>()
-    private val holdControlButtons = mutableListOf<Button>()
+    private val controlButtons = mutableMapOf<Protocol.OnboardButton,Button>()
     private var copyingLog = false
     private val devices = LinkedHashMap<String, Button>()
     private val entries = ArrayDeque<String>()
@@ -248,7 +246,7 @@ class MainActivity : Activity(), BleClient.Listener {
             }
         }
         rail.addView(status,LinearLayout.LayoutParams(-1,dp(18)))
-        val labels=listOf(6 to "Авто",5 to "Климат",1 to "Данные",2 to "БК / часы",3 to "Связь",4 to "Журнал")
+        val labels=listOf(6 to "Авто",5 to "Климат",1 to "Данные",2 to "БК / часы",3 to "Связь",4 to "Журнал",7 to "Настройки")
         labels.forEach{(index,label)->
             val button=ImageButton(this).apply{
                 contentDescription=label
@@ -266,7 +264,7 @@ class MainActivity : Activity(), BleClient.Listener {
         root.addView(View(this).apply{setBackgroundColor(Color.rgb(28,37,39))},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(5)})
         val content = column()
         // No permanent diagnostic header on visual pages. Detailed status lives in Связь.
-        versionText = fit(text("v0.7.1",12f,muted),10,12,2)
+        versionText = fit(text("v0.7.2",12f,muted),10,12,2)
         modeText = fit(text("Данные ещё не получены",12f,muted),10,12,3)
 
         val body = FrameLayout(this).apply { background=MazdaAtmosphere() }
@@ -295,6 +293,9 @@ class MainActivity : Activity(), BleClient.Listener {
         connection = createConnectionPage()
         body.addView(connection, FrameLayout.LayoutParams(-1, -1))
         connection.visibility = View.GONE
+        settingsPage=createSettingsPage()
+        body.addView(settingsPage,FrameLayout.LayoutParams(-1,-1))
+        settingsPage.visibility=View.GONE
 
         journal = column().apply {
             background = darkCard()
@@ -321,8 +322,8 @@ class MainActivity : Activity(), BleClient.Listener {
         }
         state(BleClient.State.IDLE)
         showPage(6)
-        onboardControls(false, false, false, "Запусти наблюдение на стоящем автомобиле.")
-        log("PJCAN CC4 0.7.1, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
+        onboardControls(controlAccess)
+        log("PJCAN CC4 0.7.2, Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}")
         log("Перед тестом отключи PJCAN от телефона и nRF Connect.")
     }
 
@@ -646,8 +647,23 @@ class MainActivity : Activity(), BleClient.Listener {
                 styleDialog(dialog)
             }
         }
-        c.addView(fit(text(heading, 14f, AutomotiveColors.bright).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) }, 10, 14),
-            LinearLayout.LayoutParams(-1, dp(19)))
+        val cardHeader=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        cardHeader.addView(fit(text(heading,14f,AutomotiveColors.bright).apply{
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        },10,14),LinearLayout.LayoutParams(0,dp(28),1f))
+        val options=AdapterSettings.forCard(query)
+        if(options.isNotEmpty()){
+            val menu=TextView(this).apply{
+                text="☰";textSize=19f;setTextColor(accent);gravity=Gravity.CENTER
+                contentDescription="Настройки LCD: $heading"
+                isClickable=true;isFocusable=true
+                if(Build.VERSION.SDK_INT>=26)tooltipText="Настройки LCD"
+                background=controlBackground()
+                setOnClickListener{showSettings("LCD · $heading",options)}
+            }
+            cardHeader.addView(menu,LinearLayout.LayoutParams(dp(42),dp(36)))
+        }
+        c.addView(cardHeader,LinearLayout.LayoutParams(-1,-2))
         c.addView(View(this).apply { setBackgroundColor(AutomotiveColors.edge) },
             LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin=dp(4) })
         val value = fit(text("—", 14f, muted), 10, 15, 4).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -677,13 +693,10 @@ class MainActivity : Activity(), BleClient.Listener {
         val layout = column().apply {
             setPadding(dp(7), dp(5), dp(7), dp(5))
         }
-        layout.addView(pageHeader("БК / ЧАСЫ / LCD"),LinearLayout.LayoutParams(-1,-2))
+        layout.addView(pageHeader("БК / ЧАСЫ"),LinearLayout.LayoutParams(-1,-2))
         val strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        controlStatus = fit(text("Запусти наблюдение на стоянке.", 13f, muted), 10, 13, 2)
+        controlStatus = fit(text("Ожидание подключения PJCAN.", 13f, muted), 10, 13, 2)
         strip.addView(controlStatus, LinearLayout.LayoutParams(0, dp(44), 2f))
-        checkControlButton = action("Проверить модель БК") { client.checkOnboard() }
-        strip.addView(checkControlButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) })
-        strip.addView(action("Настройки LCD / PJCAN"){showSettings()}, LinearLayout.LayoutParams(0,dp(44),1.2f).apply{marginStart=dp(5)})
         layout.addView(strip, LinearLayout.LayoutParams(-1, dp(44)))
         controlResult = fit(text("Команды ещё не отправлялись", 12f, muted), 10, 12, 2)
         layout.addView(controlResult, LinearLayout.LayoutParams(-1, dp(24)))
@@ -701,7 +714,7 @@ class MainActivity : Activity(), BleClient.Listener {
                     .setNegativeButton("Отмена",null).setPositiveButton("Отправить"){_,_->client.pressOnboard(button)}.create()
                 d.show();styleDialog(d)
             }else client.pressOnboard(button)
-        }.also { if (button.longPress) holdControlButtons.add(it) else controlButtons.add(it) }
+        }.also { controlButtons[button]=it }
         val clock = box("Штатные часы")
         clock.addAction(command(Protocol.OnboardButton.CLOCK, "CLOCK · часы"))
         clock.addAction(command(Protocol.OnboardButton.HOLD_CLOCK, "Уд. CLOCK · настройка"))
@@ -713,37 +726,57 @@ class MainActivity : Activity(), BleClient.Listener {
         val trip = box("Бортовой компьютер")
         trip.addAction(command(Protocol.OnboardButton.HOLD_INFO, "Уд. INFO · вход в БК"))
         trip.addAction(command(Protocol.OnboardButton.INFO, "INFO · следующий"))
-        trip.addView(fit(text("Уд. INFO только из часов. В режиме БК удержание может сбросить расход.", 12f, muted), 10, 12, 3),
+        trip.addView(fit(text("Вход в БК при остановке без ручника. Удержание INFO в режиме БК может сбросить расход.", 12f, muted), 10, 12, 3),
             LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin=dp(6) })
         listOf(clock, adjust, trip).forEachIndexed { index, view ->
             group.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(5) })
         }
         layout.addView(group, LinearLayout.LayoutParams(-1, 0, 1f).apply{topMargin=dp(5);bottomMargin=dp(6)})
-        layout.addView(fit(text("Только на стоянке. Команды удержания выполняются с задержкой.", 12f, muted), 10, 12),
+        layout.addView(fit(text("CLOCK / INFO — переключение. Настройка часов — на стоянке с ручником.", 12f, muted), 10, 12),
             LinearLayout.LayoutParams(-1, dp(18)))
         return layout
     }
 
-    private fun showSettings(){
-        if(settingsEditor!=null)return
-        val editor=SettingsEditor(this,client::readSetting,client::writeSetting,::styleDialog){settingsEditor=null}
+    private fun createSettingsPage():LinearLayout=column().apply{
+        addView(pageHeader("НАСТРОЙКИ"),LinearLayout.LayoutParams(-1,-2))
+        val row=LinearLayout(this@MainActivity).apply{orientation=LinearLayout.HORIZONTAL}
+        AdapterSettings.generalGroups.forEachIndexed{index,(heading,items)->
+            val group=column().apply{
+                background=darkCard()
+                setPadding(dp(10),dp(9),dp(10),dp(8))
+                addView(sectionHeading(heading))
+                items.forEach{item->
+                    val label=if(item==AdapterSettings.Item.DATETIME)"Синхронизация даты и времени"
+                        else item.title.removePrefix("LCD · ")
+                    addAction(action(label){showSettings(item.title,listOf(item))})
+                }
+            }
+            row.addView(ScrollView(this@MainActivity).apply{isFillViewport=true;addView(group)},
+                LinearLayout.LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(5)})
+        }
+        addView(row,LinearLayout.LayoutParams(-1,0,1f))
+        addView(fit(text("Параметры вывода телеметрии на LCD — в карточках «Данные».",12f,muted),10,12,2),
+            LinearLayout.LayoutParams(-1,dp(24)).apply{topMargin=dp(5)})
+    }
+
+    private fun showSettings(title:String,items:List<AdapterSettings.Item>){
+        if(settingsEditor!=null || items.isEmpty())return
+        val editor=SettingsEditor(this,title,items,client::readSetting,client::writeSetting,::styleDialog){settingsEditor=null}
         settingsEditor=editor
-        editor.availability(canCheckSettings,canWriteSettings)
+        editor.availability(controlAccess.read,controlAccess.write,controlAccess.settingsStatus)
         editor.show()
     }
     override fun settingResult(item:AdapterSettings.Item,payload:ByteArray?,message:String){
         log("CFG ${item.name}: $message")
         settingsEditor?.result(item,payload,message)
     }
-    override fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String) {
-        canCheckSettings=canCheck;canWriteSettings=canSend
-        settingsEditor?.availability(canCheck,canSend)
-        if (!::checkControlButton.isInitialized) return
-        checkControlButton.isEnabled = canCheck
-        controlButtons.forEach { it.isEnabled = canSend }
-        holdControlButtons.forEach { it.isEnabled = canHold }
-        if (controlStatus.text.toString() != status) controlStatus.text = status
-        controlStatus.setTextColor(if (canSend) accent else muted)
+    override fun onboardControls(access:ControlAvailability){
+        controlAccess=access
+        settingsEditor?.availability(access.read,access.write,access.settingsStatus)
+        if(!::controlStatus.isInitialized)return
+        controlButtons.forEach{(command,button)->button.isEnabled=access.permits(command)}
+        if(controlStatus.text.toString()!=access.status)controlStatus.text=access.status
+        controlStatus.setTextColor(if(access.navigate)accent else muted)
     }
 
     override fun onboardResult(message: String) {
@@ -758,6 +791,7 @@ class MainActivity : Activity(), BleClient.Listener {
         journal.visibility = if (page == 4) View.VISIBLE else View.GONE
         climateView.visibility = if (page == 5) View.VISIBLE else View.GONE
         vehicleView.visibility = if (page == 6) View.VISIBLE else View.GONE
+        settingsPage.visibility = if (page == 7) View.VISIBLE else View.GONE
         pageButtons.forEach { (i,b)->
             val selected=page==i
             val tone=if(selected)AutomotiveColors.bright else muted
@@ -897,7 +931,7 @@ class MainActivity : Activity(), BleClient.Listener {
             candidateName = null
             verifiedDevice = false
             verifiedVersion = false
-            versionText.text = "v0.7.1"
+            versionText.text = "v0.7.2"
             versionText.setTextColor(muted)
             clearReadings()
             modeText.text = "Нет соединения • данные не получены"
@@ -945,7 +979,7 @@ class MainActivity : Activity(), BleClient.Listener {
     override fun reading(query: Protocol.Query, reading: Protocol.Reading) {
         if (reading is Protocol.Reading.Version) {
             verifiedVersion = reading.supported
-            versionText.text = "PJCAN $reading  ·  v0.7.1"
+            versionText.text = "PJCAN $reading  ·  v0.7.2"
             versionText.setTextColor(if (reading.supported) accent else amber)
             return
         }

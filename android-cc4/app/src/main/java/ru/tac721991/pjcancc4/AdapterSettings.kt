@@ -44,6 +44,22 @@ object AdapterSettings {
         ENGINE("Двигатель · счётчики (чтение)",0x90,17,Kind.ENGINE);
         val editable get()=kind !in setOf(Kind.DEVICE,Kind.FUEL,Kind.ENGINE)
     }
+    /** Only documented PJCAN LCD view groups. Every data card has its own menu. */
+    fun forCard(query:Protocol.Query):List<Item> = when(query){
+        Protocol.Query.ENGINE->listOf(Item.ENGINE_STATE,Item.ENGINE_HOURS,Item.ENGINE_REV,Item.COOLANT,Item.RPM,Item.LOAD,Item.THROTTLE)
+        Protocol.Query.FUEL->listOf(Item.FUEL_NOW,Item.FUEL_AVG)
+        Protocol.Query.MOVEMENT->listOf(Item.SPEED,Item.AVG_SPEED,Item.RANGE)
+        Protocol.Query.DEVICE->listOf(Item.VOLTAGE,Item.UPTIME)
+        Protocol.Query.CLIMATE->listOf(Item.CLIMATE)
+        Protocol.Query.DOORS->listOf(Item.DOOR_VIEW)
+        Protocol.Query.TEMPERATURE->listOf(Item.TEMP)
+        Protocol.Query.SENSORS->listOf(Item.SENSOR_BRAKE,Item.SENSOR_REVERSE,Item.SENSOR_BELT,Item.SENSOR_TURN)
+        else->emptyList()
+    }
+    val generalGroups=listOf(
+        "Штатный LCD" to listOf(Item.LCD,Item.WELCOME,Item.DATETIME,Item.DATE_VIEW,Item.MEDIA,Item.VOLUME),
+        "Адаптер / магнитола" to listOf(Item.DOORS,Item.HEAD,Item.DEVICE,Item.FUEL,Item.ENGINE)
+    )
     fun unsigned(b:Byte)=b.toInt() and 255
     fun bit(b:Byte,bit:Int)=unsigned(b) and (1 shl bit)!=0
     fun updateBit(b:Byte,bit:Int,on:Boolean)=
