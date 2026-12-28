@@ -740,7 +740,7 @@ class MainActivity : Activity(), BleClient.Listener {
             group.addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(5) })
         }
         layout.addView(group, LinearLayout.LayoutParams(-1, 0, 1f).apply{topMargin=dp(5);bottomMargin=dp(6)})
-        layout.addView(fit(text("CLOCK / INFO — переключение. Настройка часов — на стоянке с ручником.", 12f, muted), 10, 12),
+        layout.addView(fit(text("CLOCK / INFO — переключение. Настройка часов — при остановке в ACC или ON.", 12f, muted), 10, 12),
             LinearLayout.LayoutParams(-1, dp(18)))
         return layout
     }
