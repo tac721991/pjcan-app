@@ -25,6 +25,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         fun polling(active: Boolean, live: Boolean)
         fun onboardControls(canCheck: Boolean, canSend: Boolean, canHold: Boolean, status: String)
         fun onboardResult(message: String)
+        fun settingResult(item:AdapterSettings.Item, payload:ByteArray?, message:String)
         fun lightScanStatus(message:String, active:Boolean)
         fun lightScanStarted(label:String, startedAt:Long)
         fun lightScanFrames(label:String, frames:List<Protocol.CanFrame>, arrivedAt:Long)
@@ -68,6 +69,17 @@ class BleClient(private val context: Context, private val listener: Listener) {
     private var lastSensors: Protocol.Reading.Sensors? = null
     private data class OnboardUi(val canCheck: Boolean, val canSend: Boolean, val canHold: Boolean, val status: String)
     private var lastOnboardUi: OnboardUi? = null
+    private enum class ConfigStage { READ, PREFLIGHT, WRITE, VERIFY }
+    private data class ConfigTxn(val item:AdapterSettings.Item, val base:ByteArray?, val target:ByteArray?,
+        var stage:ConfigStage, var ack:Boolean=false, var reply:ByteArray?=null)
+    private var configTxn:ConfigTxn?=null
+    private var configTimer:Runnable?=null
+    private val configSnapshots=mutableMapOf<AdapterSettings.Item,ByteArray>()
+    private val configVerify=Runnable {
+        val txn=configTxn ?: return@Runnable
+        if(stopRequested) finishConfig(null,"Запись отправлена, но проверка прервана. Считайте заново.")
+        else configStage(txn,ConfigStage.VERIFY)
+    }
     private val cooldownRefresh = Runnable { updateOnboardControls() }
     private val nextQuery = Runnable { advanceBatch() }
     private fun log(msg: String) = listener.log(msg)
@@ -87,12 +99,12 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
     /** Only while stationary, with fresh verified telemetry. No CAN transmissions. */
     fun captureLight(label:String, continuous:Boolean=false) {
-        if(lightLabel!=null || !streamEligible() || lastSensors?.handbrake!=true || onboardExchange!=null){
+        if(lightLabel!=null || !streamEligible() || lastSensors?.handbrake!=true || onboardExchange!=null || configTxn!=null){
             listener.lightScanStatus("Нужны онлайн, ACC, скорость 0, ручник и свободный обмен БК (PJCAN 4.1.8.1).",false)
             return
         }
         lightLabel=label;lightCancel=false;lightClose=null;lightCount=0
-        lightDuration=if(continuous)60000L else 4000L
+        lightDuration=if(continuous)120000L else 4000L
         listener.lightScanStatus("Пауза телеметрии: $label",true)
         stopTelemetry("Пауза для пассивного CAN-сканирования")
     }
@@ -159,7 +171,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         }
         if(stage==LightStage.STOP){finishLightScan("Готово: $lightCount кадров • обычная телеметрия возобновляется");return}
         if(lightCancel || SystemClock.elapsedRealtime()>=lightDeadline)nextLightPoll()
-        else handler.postDelayed(lightPoll,if(lightDuration>4000L)75L else 350L)
+        else handler.postDelayed(lightPoll,if(lightDuration>4000L)25L else 350L)
     }
     private fun nextLightPoll(){
         if(state!=State.CAN_SCAN || lightStage!=null)return
@@ -188,17 +200,18 @@ class BleClient(private val context: Context, private val listener: Listener) {
 
     private fun updateOnboardControls() {
         val eligible = streamEligible()
-        val busy = onboardExchange != null
+        val busy = onboardExchange != null || configTxn != null
         val canCheck = eligible && !busy
-        val canSend = canCheck && onboard?.carModel == Protocol.MAZDA_3_BK
+        val canSend = canCheck && onboard?.carModel == Protocol.MAZDA_3_BK && lastSensors?.handbrake==true
         val canHold = canSend && SystemClock.elapsedRealtime() >= onboardCooldownUntil
         val message = when {
             state != State.STREAMING || stopRequested -> "Запусти наблюдение на стоящем автомобиле."
             version != Protocol.Reading.Version(4, 1, 8, 1) -> "Управление проверяется только на прошивке 4.1.8.1."
             !eligible -> "Нужны свежие показания: PJCAN 4.2, ACC включён, скорость 0."
-            busy -> "Обмен с БК…"
+            busy -> "Обмен с PJCAN…"
             onboard == null -> "Проверь модель автомобиля перед управлением."
             onboard?.carModel != Protocol.MAZDA_3_BK -> "Модель в PJCAN не Mazda 3 BK (ID ${onboard?.carModel}). Команды заблокированы."
+            lastSensors?.handbrake!=true -> "Mazda 3 BK • для управления включи ручник."
             else -> "Mazda 3 BK • управление доступно. Только на стоянке."
         }
         val ui = OnboardUi(canCheck, canSend, canHold, message)
@@ -209,15 +222,133 @@ class BleClient(private val context: Context, private val listener: Listener) {
     }
 
     fun checkOnboard() {
-        if (!streamEligible() || onboardExchange != null) { updateOnboardControls(); return }
+        if (!streamEligible() || onboardExchange != null || configTxn!=null) { updateOnboardControls(); return }
         onboard = null
         beginOnboard(Protocol.OnboardExchange(null))
     }
 
     fun pressOnboard(button: Protocol.OnboardButton) {
-        if (!streamEligible() || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null ||
+        if (!streamEligible() || lastSensors?.handbrake!=true || onboard?.carModel != Protocol.MAZDA_3_BK || onboardExchange != null || configTxn!=null ||
             (button.longPress && SystemClock.elapsedRealtime() < onboardCooldownUntil)) { updateOnboardControls(); return }
         beginOnboard(Protocol.OnboardExchange(button))
+    }
+
+    /** Config operations share the same ATT lane as onboard buttons and telemetry stop. */
+    private fun configEligible()=streamEligible() && lastSensors?.handbrake==true && onboardExchange==null
+    fun readSetting(item:AdapterSettings.Item){
+        if(!configEligible() || configTxn!=null || mtuSize<item.readSize+6){
+            listener.settingResult(item,null,"Нужен онлайн-поток, ACC, скорость 0, ручник и достаточный MTU.");return
+        }
+        configSnapshots.remove(item)
+        val txn=ConfigTxn(item,null,null,ConfigStage.READ)
+        configTxn=txn
+        updateOnboardControls()
+        configStage(txn,ConfigStage.READ)
+    }
+    fun writeSetting(item:AdapterSettings.Item,base:ByteArray,target:ByteArray){
+        val snapshot=configSnapshots[item]
+        if(!configEligible() || configTxn!=null || onboard?.carModel!=Protocol.MAZDA_3_BK ||
+            snapshot==null || !snapshot.contentEquals(base) || mtuSize<maxOf(item.size,item.readSize)+6 || AdapterSettings.write(item,base,target)==null){
+            listener.settingResult(item,null,"Запись заблокирована. Проверь Mazda 3 BK, ручник и считай настройки заново.");return
+        }
+        val txn=ConfigTxn(item,base.copyOf(),target.copyOf(),ConfigStage.PREFLIGHT)
+        configTxn=txn
+        configSnapshots.remove(item)
+        updateOnboardControls()
+        configStage(txn,ConfigStage.PREFLIGHT)
+    }
+    private fun cancelConfigTimer(){
+        configTimer?.let(handler::removeCallbacks)
+        configTimer=null
+    }
+    private fun configStage(txn:ConfigTxn,stage:ConfigStage){
+        cancelConfigTimer()
+        txn.stage=stage;txn.ack=false;txn.reply=null
+        try {
+            val data=if(stage==ConfigStage.WRITE)
+                AdapterSettings.write(txn.item,txn.base!!,txn.target!!) ?: error("Недопустимая запись")
+                else AdapterSettings.read(txn.item)
+            listener.settingResult(txn.item,null,when(stage){
+                ConfigStage.READ->"Чтение настроек…"
+                ConfigStage.PREFLIGHT->"Проверка исходных значений…"
+                ConfigStage.WRITE->"Запись настроек…"
+                ConfigStage.VERIFY->"Контрольное чтение…"
+            })
+            streamWrite(data,"CFG ${txn.item.name} $stage")
+            configTimer=Runnable {
+                if(configTxn===txn){
+                    configTimer=null
+                    listener.settingResult(txn.item,null,
+                        if(stage==ConfigStage.WRITE || stage==ConfigStage.VERIFY)
+                            "Нет подтверждения записи. Не повторяем. Переподключись и считай заново."
+                        else "Нет ответа конфигурации. Переподключение; запись не выполнялась.")
+                    fail("CFG ${txn.item.name}: таймаут $stage")
+                }
+            }.also { handler.postDelayed(it,5000) }
+        }catch(e:Exception){
+            listener.settingResult(txn.item,null,"Ошибка обмена: ${e.message}. Не повторяем автоматически.")
+            fail("CFG: $e")
+        }
+    }
+    private fun configWritten(status:Int){
+        val txn=configTxn ?: return
+        if(status!=BluetoothGatt.GATT_SUCCESS){
+            listener.settingResult(txn.item,null,"GATT: $status. Не повторяем. Считай заново.")
+            fail("CFG: запись отклонена");return
+        }
+        txn.ack=true
+        if(txn.stage==ConfigStage.WRITE){
+            cancelConfigTimer()
+            // Official config writes may also echo data. Keep the write stage open
+            // during settling so an echo is not used as the verification reply.
+            handler.postDelayed(configVerify,350)
+        }else completeConfig()
+    }
+    private fun configReceived(data:ByteArray):Boolean{
+        val txn=configTxn ?: return false
+        if(data.isEmpty())return false
+        val id=data[0].toInt() and 255
+        if(id!=txn.item.readId && id!=txn.item.id)return false
+        log("RX CFG ${txn.item.name} ${txn.stage}: ${Protocol.hex(data)}")
+        if(txn.stage!=ConfigStage.WRITE && txn.reply==null){
+            txn.reply=AdapterSettings.decode(txn.item,data)
+            completeConfig()
+        }
+        return true
+    }
+    private fun completeConfig(){
+        val txn=configTxn ?: return
+        val payload=txn.reply ?: return
+        if(!txn.ack || txn.stage==ConfigStage.WRITE)return
+        cancelConfigTimer()
+        when(txn.stage){
+            ConfigStage.READ->finishConfig(payload,"Прочитано из PJCAN.")
+            ConfigStage.PREFLIGHT->{
+                if(!AdapterSettings.sameBase(txn.item,txn.base!!,payload)){
+                    finishConfig(payload,"Настройка уже изменилась. Проверь новые значения; ничего не записано.")
+                }else if(!configEligible() || onboard?.carModel!=Protocol.MAZDA_3_BK){
+                    finishConfig(null,"Условия записи больше не выполняются. Ничего не записано.")
+                }else configStage(txn,ConfigStage.WRITE)
+            }
+            ConfigStage.VERIFY->finishConfig(payload,
+                if(AdapterSettings.verify(txn.item,txn.target!!,payload))"Сохранено · подтверждено обратным чтением."
+                else "Запись не совпала с контрольным чтением. Показаны фактические значения; не повторяем.")
+            else->Unit
+        }
+    }
+    private fun finishConfig(payload:ByteArray?,message:String){
+        val txn=configTxn ?: return
+        cancelConfigTimer();handler.removeCallbacks(configVerify)
+        configTxn=null
+        if(payload!=null){
+            configSnapshots[txn.item]=payload.copyOf()
+            if(txn.item==AdapterSettings.Item.LCD){
+                onboard=Protocol.decodeOnboardConfig(byteArrayOf(0x40,46,0)+payload)
+            }
+        }
+        listener.settingResult(txn.item,payload?.copyOf(),message)
+        updateOnboardControls()
+        if(stopRequested)sendStreamStop()
     }
 
     private fun cancelOnboardTimer() {
@@ -471,6 +602,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             log("onCharacteristicWrite: ${ch.uuid}, status=$status")
             if (ch.uuid != Protocol.CHARACTERISTIC) return@onGatt
             if(state==State.CAN_SCAN){lightWritten(status);return@onGatt}
+            if(configTxn!=null){configWritten(status);return@onGatt}
             val exchange = onboardExchange
             if (exchange != null) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -634,6 +766,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
             lastMovement = null
             lastSensors = null
             onboard = null
+            configSnapshots.clear()
             streamStartedAt = SystemClock.elapsedRealtime()
             lastPacketAt = 0L
             setState(State.STREAM_START)
@@ -712,7 +845,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         cancelTimer()
         updateOnboardControls()
         // Never start a second GATT operation while a display transaction is pending.
-        if (onboardExchange != null) return
+        if (onboardExchange != null || configTxn!=null) return
         try {
             setState(State.STREAM_STOP)
             streamWrite(Protocol.streamStop())
@@ -772,6 +905,7 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if (uuid == Protocol.CHARACTERISTIC && data.isNotEmpty()) {
             val id = data[0].toInt() and 0xff
             if(state==State.CAN_SCAN){lightReceived(data,arrivedAt);return@onGatt}
+            if(configReceived(data))return@onGatt
             if(id==Protocol.SCANNER_VALUE_ID || id==Protocol.SCANNER_ACTION_ID)return@onGatt
             if (id == Protocol.ONBOARD_CONFIG_ID || id == Protocol.ONBOARD_ACTION_ID) {
                 log("RX БК: ${Protocol.hex(data)}")
@@ -862,6 +996,9 @@ class BleClient(private val context: Context, private val listener: Listener) {
         if(lightLabel!=null)listener.lightScanStatus("CAN: $reason",false)
         lightLabel=null;lightStage=null;lightCancel=false;lightClose=null
         cancelOnboardTimer()
+        cancelConfigTimer();handler.removeCallbacks(configVerify)
+        configTxn?.let{listener.settingResult(it.item,null,"Обмен прерван; состояние неизвестно. Считай заново.")}
+        configTxn=null;configSnapshots.clear()
         handler.removeCallbacks(cooldownRefresh)
         onboardCooldownUntil = 0L
         if (onboardExchange != null) log("БК: ожидавшаяся операция прервана, не повторяем")

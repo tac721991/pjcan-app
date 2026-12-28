@@ -30,4 +30,18 @@ class CanTraceTest{
         trace.mark("Off",6000L)
         assertTrue(trace.report(7000L).contains("Нет устойчивых кандидатов"))
     }
+
+    @Test fun shortDuplicateStartDoesNotHidePairCandidate(){
+        val trace=CanTrace(0L,"Выкл.")
+        trace.mark("Выкл.",1000L)
+        trace.receive(listOf(f(0,1),f(0,2)),3000L)
+        trace.mark("Габариты",5000L)
+        trace.receive(listOf(f(2,3),f(2,4)),7000L)
+        trace.mark("Тормоз нажат",9000L)
+        trace.receive(listOf(f(3,5),f(1,6)),11000L)
+        val result=trace.report(13000L)
+        assertTrue(result.contains("Сравнение Выкл. ↔ Габариты"))
+        assertTrue(result.contains("byte=2 bit=1 mask=02 • Выкл.=0 | Габариты=1"))
+        assertTrue(result.contains("values "))
+    }
 }
